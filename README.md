@@ -75,6 +75,7 @@ The server reads the config on the first tool call, not at start-up. A wrong con
 | `attach_datasheet(part, source, replace)` | Writes at once, no dry run. Uploads a PDF as a part attachment with the comment `datasheet`, which the label QR code links to. `source` is an LCSC SKU (the real PDF link is read from `lcsc.com/datasheet/<SKU>.pdf`), an http(s) URL or an absolute local file path. The file must start with `%PDF` and be at most 100 MB. If the part already has a `datasheet` attachment, it skips unless `replace=true`; then the new file is uploaded first and the old one deleted. Downloads use a separate HTTP client that never carries the token. |
 | `list_label_templates(model_type)` | Enabled label templates for `stockitem`, `stocklocation`, `part`, ...: `pk`, `name`, `description`, `width` (mm). |
 | `get_label_template(template)` | Read-only. A template's fields (`name`, `model_type`, `width`, `height`, `revision`, ...), its `filename` and its HTML `source`, downloaded from the instance. The starting point for a new or changed template. |
+| `upload_label_template(path, template, name, model_type, width, height, description, dry_run)` | Uploads a template's HTML source from a local file (absolute path, UTF-8, at most 1 MB). **`dry_run` defaults to true**: it checks the file and the template and returns the plan. With `template` it replaces that template's source (`PATCH /api/label/template/<pk>/`); without it, it creates a template (`POST /api/label/template/`) from `name`, `model_type`, `width` and `height` (mm). A new name must not be on another template of the same `model_type` (case ignored). Returns the template's fields after the write. |
 | `preview_label(template, items)` | Renders labels without printing: `POST /api/label/print/` with plugin `inventreelabel`, polls `/api/data-output/<pk>/` until complete, downloads the PDF and rasterises it with `pdftocairo -png -r 300`. Returns the PDF path and per page the PNG path, its pixel size and every barcode `zbarimg` decodes. Files go to a new `/tmp/inventree-label-*` directory. |
 | `print_label(template, items, copies)` | Prints at once, no dry run: the same call with plugin `inventreelabelmachine`, the machine from `INVENTREE_LABEL_MACHINE` and `driver_options.copies`. Polls until complete; a job error is a tool error. Also returns the machine's `status` and `machine_errors`. |
 
@@ -82,7 +83,9 @@ The label tools need `pdftocairo` (poppler) and `zbarimg` (zbar) on `PATH`.
 
 ## Label templates
 
-Template sources live on the instance only, not in this repo. To change one, or add a new one, get the source of an existing template with `get_label_template`, write the HTML locally and upload it:
+Template sources live on the instance only, not in this repo. To change one, or add a new one, get the source of an existing template with `get_label_template`, write the HTML locally and upload it with `upload_label_template`. Then check the result with `preview_label`.
+
+From a shell, `inventree-label-upload` does the same. It writes at once; `--dry-run` only shows the plan:
 
 ```sh
 # replace the source of template 17
@@ -92,7 +95,7 @@ uv run --directory ~/git/inventree-mcp inventree-label-upload new.html \
   --name "My label" --model-type stocklocation --width 55.15 --height 58.928
 ```
 
-It uses the same `INVENTREE_URL` and token file as the server, so `INVENTREE_URL` must be set in the shell. Then check the result with `preview_label`.
+It uses the same `INVENTREE_URL` and token file as the server, so `INVENTREE_URL` must be set in the shell.
 
 ## Bulk label printing
 

@@ -50,6 +50,7 @@ class FakeInvenTree:
         self.machine_errors = machine_errors or []
         self.pdf = pdf
         self.posts: list[dict] = []
+        self.uploads: list[tuple[str, str, bytes]] = []
         self.log: list[tuple[str, str]] = []
 
     def job(self, complete):
@@ -63,8 +64,21 @@ class FakeInvenTree:
         method, path = request.method, request.url.path
         self.log.append((method, path))
         assert request.headers["Authorization"] == f"Token {TOKEN}"
+        if method == "PATCH" and path.startswith("/api/label/template/"):
+            pk = int(path.split("/")[4])
+            self.uploads.append((method, path, request.read()))
+            [row] = [t for t in TEMPLATES if t["pk"] == pk]
+            return httpx.Response(200, json={**row, "revision": 10})
+        if method == "POST" and path == "/api/label/template/":
+            self.uploads.append((method, path, request.read()))
+            return httpx.Response(201, json={
+                "pk": 20, "name": "New", "description": "", "model_type": "stocklocation", "enabled": True,
+                "width": 55.15, "height": 58.928, "revision": 1, "template": "/media/label/template/new.html",
+            })
         if method == "GET" and path == "/api/label/template/":
             mt = request.url.params.get("model_type")
+            if "enabled" not in request.url.params:  # the upload name check reads all templates
+                return httpx.Response(200, json=TEMPLATES)
             assert request.url.params.get("enabled") == "true"
             # Return one row of another type too: the tool must not trust the filter blindly.
             return httpx.Response(200, json=[t for t in TEMPLATES if t["model_type"] == mt] + [TEMPLATES[2]])
@@ -247,10 +261,129 @@ def test_png_size():
         labels.png_size(b"GIF89a" + b"\x00" * 30)
 
 
-# --- inventree-label-upload ---
+# --- upload_label_template and inventree-label-upload ---
 
 
-def test_upload_args_need_pk_or_new_fields(tmp_path):
+def _multipart_fields(body: bytes) -> dict[bytes, bytes]:
+    return dict(re.findall(rb'name="(\w+)"\r\n\r\n([^\r]*)\r\n', body))
+
+
+@pytest.fixture
+def html(tmp_path):
+    f = tmp_path / "location_62.html"
+    f.write_text("<html>new Ω</html>")
+    return f
+
+
+async def test_upload_replace_dry_run_writes_nothing(install_client, html):
+    fake = FakeInvenTree()
+    install_client(fake)
+    result = await server.upload_label_template(str(html), template=17)
+    assert result["dry_run"] is True
+    assert result["action"] == "replace"
+    assert result["template"]["name"] == "Location 62x10"
+    assert result["template"]["revision"] == 9
+    assert result["current_file"] == "location_62.html"
+    assert fake.uploads == []
+    assert all(m == "GET" for m, _ in fake.log)
+
+
+async def test_upload_replaces_template(install_client, html):
+    fake = FakeInvenTree()
+    install_client(fake)
+    result = await server.upload_label_template(str(html), template=17, dry_run=False)
+    [(method, path, body)] = fake.uploads
+    assert (method, path) == ("PATCH", "/api/label/template/17/")
+    assert b'name="template"; filename="location_62.html"' in body
+    assert "<html>new Ω</html>".encode() in body
+    assert result["template"]["revision"] == 10
+    assert result["dry_run"] is False
+
+
+async def test_upload_creates_template(install_client, tmp_path):
+    f = tmp_path / "new.html"
+    f.write_text("<html/>")
+    fake = FakeInvenTree()
+    install_client(fake)
+    args = dict(name="New", model_type="stocklocation", width=55.15, height=58.928)
+    plan = await server.upload_label_template(str(f), **args)
+    assert plan["action"] == "create"
+    assert fake.uploads == []
+    result = await server.upload_label_template(str(f), **args, dry_run=False)
+    [(method, path, body)] = fake.uploads
+    assert (method, path) == ("POST", "/api/label/template/")
+    fields = _multipart_fields(body)
+    assert fields[b"name"] == b"New"
+    assert fields[b"model_type"] == b"stocklocation"
+    assert fields[b"width"] == b"55.15"
+    assert fields[b"height"] == b"58.928"
+    assert result["template"]["pk"] == 20
+    assert result["file"] == "new.html"
+
+
+async def test_upload_create_refuses_a_name_in_use(install_client, html):
+    fake = FakeInvenTree()
+    install_client(fake)
+    with pytest.raises(ToolError, match=r"named 'location 62X10' exists \(pk 17\)"):
+        await server.upload_label_template(
+            str(html), name="location 62X10", model_type="stocklocation", width=50, height=20, dry_run=False
+        )
+    assert fake.uploads == []
+
+
+async def test_upload_same_name_other_model_type_is_fine(install_client, html):
+    install_client(FakeInvenTree())
+    plan = await server.upload_label_template(
+        str(html), name="Magazine side 62mm", model_type="stocklocation", width=50, height=20
+    )
+    assert plan["action"] == "create"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({}, "give template"),
+        ({"name": "x"}, "model_type, width, height"),
+        ({"template": 17, "name": "x"}, "leave out name"),
+        ({"template": 17, "description": "d"}, "leave out description"),
+        ({"name": "x", "model_type": "part", "width": 0, "height": 20}, "greater than 0"),
+        ({"name": " ", "model_type": "part", "width": 10, "height": 20}, "name cannot be empty"),
+    ],
+)
+async def test_upload_argument_errors(install_client, html, kwargs, message):
+    fake = FakeInvenTree()
+    install_client(fake)
+    with pytest.raises(ToolError, match=message):
+        await server.upload_label_template(str(html), **kwargs, dry_run=False)
+    assert fake.log == []
+
+
+async def test_upload_file_errors(install_client, tmp_path, monkeypatch):
+    fake = FakeInvenTree()
+    install_client(fake)
+    with pytest.raises(ToolError, match="must be absolute"):
+        await server.upload_label_template("t.html", template=17)
+    with pytest.raises(ToolError, match="no such file"):
+        await server.upload_label_template(str(tmp_path / "missing.html"), template=17)
+    binary = tmp_path / "b.html"
+    binary.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(ToolError, match="not UTF-8"):
+        await server.upload_label_template(str(binary), template=17)
+    monkeypatch.setattr(labels, "MAX_SOURCE_BYTES", 5)
+    big = tmp_path / "big.html"
+    big.write_text("<html></html>")
+    with pytest.raises(ToolError, match="the limit is 5"):
+        await server.upload_label_template(str(big), template=17)
+    assert fake.log == []
+
+
+async def test_upload_replace_missing_template(install_client, html):
+    install_client(FakeInvenTree())
+    with pytest.raises(ToolError, match="404"):
+        await server.upload_label_template(str(html), template=99)
+
+
+def test_cli_args_need_pk_or_new_fields(tmp_path):
     f = tmp_path / "t.html"
     f.write_text("<html/>")
     with pytest.raises(SystemExit):
@@ -260,48 +393,20 @@ def test_upload_args_need_pk_or_new_fields(tmp_path):
     with pytest.raises(SystemExit):
         upload_template.parse_args([str(tmp_path / "missing.html"), "--pk", "17"])
     args = upload_template.parse_args([str(f), "--pk", "17"])
-    assert args.pk == 17
+    assert (args.pk, args.dry_run) == (17, False)
 
 
-def _multipart_fields(body: bytes) -> dict[bytes, bytes]:
-    return dict(re.findall(rb'name="(\w+)"\r\n\r\n([^\r]*)\r\n', body))
+async def test_cli_writes_at_once(make_client, html):
+    fake = FakeInvenTree()
+    result = await upload_template.upload(make_client(fake), upload_template.parse_args([str(html), "--pk", "17"]))
+    assert [(m, p) for m, p, _ in fake.uploads] == [("PATCH", "/api/label/template/17/")]
+    assert result["template"]["revision"] == 10
 
 
-async def test_upload_replaces_template(make_client, tmp_path):
-    f = tmp_path / "location_62.html"
-    f.write_text("<html>new</html>")
-    seen = []
-
-    def handler(request):
-        seen.append((request.method, request.url.path, request.read()))
-        return httpx.Response(200, json={"pk": 17, "name": "Location 62x10", "revision": 9})
-
-    result = await upload_template.upload(make_client(handler), upload_template.parse_args([str(f), "--pk", "17"]))
-    [(method, path, body)] = seen
-    assert (method, path) == ("PATCH", "/api/label/template/17/")
-    assert b'name="template"; filename="location_62.html"' in body
-    assert b"<html>new</html>" in body
-    assert result["revision"] == 9
-
-
-async def test_upload_creates_template(make_client, tmp_path):
-    f = tmp_path / "new.html"
-    f.write_text("<html/>")
-    seen = []
-
-    def handler(request):
-        seen.append((request.method, request.url.path, request.read()))
-        return httpx.Response(201, json={"pk": 20, "name": "New"})
-
-    args = upload_template.parse_args([
-        str(f), "--name", "New", "--model-type", "stocklocation", "--width", "55.15", "--height", "58.928",
-    ])
-    result = await upload_template.upload(make_client(handler), args)
-    [(method, path, body)] = seen
-    assert (method, path) == ("POST", "/api/label/template/")
-    fields = _multipart_fields(body)
-    assert fields[b"name"] == b"New"
-    assert fields[b"model_type"] == b"stocklocation"
-    assert fields[b"width"] == b"55.15"
-    assert fields[b"height"] == b"58.928"
-    assert result["pk"] == 20
+async def test_cli_relative_path_is_resolved(make_client, html, monkeypatch):
+    monkeypatch.chdir(html.parent)
+    fake = FakeInvenTree()
+    args = upload_template.parse_args([html.name, "--pk", "17", "--dry-run"])
+    result = await upload_template.upload(make_client(fake), args)
+    assert result["file"] == str(html)
+    assert fake.uploads == []

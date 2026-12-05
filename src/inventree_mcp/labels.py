@@ -62,6 +62,106 @@ async def get_label_template(api: Api, download: Download, template: int) -> dic
     }
 
 
+UPLOAD_TIMEOUT_SECONDS = 60.0
+TEMPLATE_KEYS = ("pk", "name", "description", "model_type", "width", "height", "revision", "enabled")
+
+
+def _read_source(path: str) -> tuple[Path, bytes]:
+    """The template file at `path`: absolute, a file, at most MAX_SOURCE_BYTES, UTF-8 text."""
+    file = Path(path)
+    if not file.is_absolute():
+        raise ToolError(f"path must be absolute: {path}")
+    if not file.is_file():
+        raise ToolError(f"no such file: {path}")
+    size = file.stat().st_size
+    if size > MAX_SOURCE_BYTES:
+        raise ToolError(f"{path} is {size} bytes; the limit is {MAX_SOURCE_BYTES}")
+    data = file.read_bytes()
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError(f"{path} is not UTF-8 text: {exc}") from None
+    return file, data
+
+
+async def upload_label_template(
+    api: Api,
+    *,
+    path: str,
+    template: int | None = None,
+    name: str | None = None,
+    model_type: str | None = None,
+    width: float | None = None,
+    height: float | None = None,
+    description: str = "",
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Replace a template's HTML source (template=pk), or create a template (name, model_type, width, height)."""
+    new_fields = {"name": name, "model_type": model_type, "width": width, "height": height}
+    if template is not None:
+        given = [k for k, v in new_fields.items() if v is not None] + (["description"] if description else [])
+        if given:
+            raise ToolError(f"template={template} replaces only the HTML source; leave out {', '.join(given)}")
+    else:
+        missing = [k for k, v in new_fields.items() if v is None]
+        if missing:
+            raise ToolError(f"give template (a pk) to replace one, or {', '.join(missing)} to create one")
+        if width <= 0 or height <= 0:  # type: ignore[operator]
+            raise ToolError("width and height must be greater than 0 (mm)")
+        if not name.strip():  # type: ignore[union-attr]
+            raise ToolError("name cannot be empty")
+    file, data = _read_source(path)
+    files = {"template": (file.name, data, "text/html")}
+
+    if template is not None:
+        current = await api("GET", f"/api/label/template/{template}/")
+        if not isinstance(current, dict) or current.get("pk") != template:
+            raise ToolError(f"unexpected response for label template {template}")
+        plan: dict[str, Any] = {
+            "action": "replace",
+            "template": {k: current.get(k) for k in TEMPLATE_KEYS},
+            "current_file": Path(current.get("template") or "").name,
+            "file": str(file),
+            "bytes": len(data),
+        }
+        method, api_path, form = "PATCH", f"/api/label/template/{template}/", None
+    else:
+        same = await _get_list(api, "/api/label/template/", model_type=model_type)
+        clash = [
+            t["pk"]
+            for t in same
+            if t.get("model_type") == model_type
+            and str(t.get("name", "")).casefold() == name.casefold()  # type: ignore[union-attr]
+        ]
+        if clash:
+            raise ToolError(
+                f"a {model_type} template named {name!r} exists (pk {clash[0]}); "
+                f"replace it with template={clash[0]} or pick another name"
+            )
+        form = {
+            "name": name,
+            "description": description,
+            "model_type": model_type,
+            "width": str(width),
+            "height": str(height),
+        }
+        plan = {"action": "create", "template": form, "file": str(file), "bytes": len(data)}
+        method, api_path = "POST", "/api/label/template/"
+
+    if dry_run:
+        return {"dry_run": True, **plan}
+    t = await api(method, api_path, data=form, files=files, timeout=UPLOAD_TIMEOUT_SECONDS)
+    if not isinstance(t, dict) or "pk" not in t:
+        raise ToolError(f"unexpected response from {method} {api_path}: {t!r}")
+    return {
+        "dry_run": False,
+        "action": plan["action"],
+        "template": {k: t.get(k) for k in TEMPLATE_KEYS},
+        "file": Path(t.get("template") or "").name,
+        "next": "check the result with preview_label",
+    }
+
+
 def _check_items(items: list[int]) -> None:
     if not items:
         raise ToolError("items is empty; give at least one object pk")

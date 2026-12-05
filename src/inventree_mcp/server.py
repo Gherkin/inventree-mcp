@@ -382,9 +382,46 @@ async def get_label_template(template: int) -> dict[str, Any]:
     template: pk from list_label_templates. Returns pk, name, description, model_type,
     width, height (mm), revision, enabled, filename and source (the HTML text).
     Use it as the starting point for a new or changed template: save it, edit it,
-    upload it with the inventree-label-upload command, then check with preview_label.
+    upload it with upload_label_template, then check with preview_label.
     """
     return await labels.get_label_template(api, download, template)
+
+
+@mcp.tool()
+async def upload_label_template(
+    path: str,
+    template: int | None = None,
+    name: str | None = None,
+    model_type: str | None = None,
+    width: float | None = None,
+    height: float | None = None,
+    description: str = "",
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Upload a label template's HTML source from a local file: replace one, or create one.
+
+    dry_run defaults to TRUE: it checks the file and the template and returns the plan
+    without writing. Show the plan to the user, then call again with dry_run=false.
+    - path: absolute path to the HTML file (UTF-8, at most 1 MB). Write it locally first,
+      e.g. from the source get_label_template returns.
+    - Replace: give template (pk from list_label_templates) and nothing else. Only the HTML
+      source changes; the instance raises the revision.
+    - Create: leave out template; give name, model_type ("stockitem", "stocklocation",
+      "part", ...), width and height in mm (width is the length along the tape), and
+      optionally description. The name must not be on another template of that model_type.
+    Returns the template's fields after the write. Then check with preview_label.
+    """
+    return await labels.upload_label_template(
+        api,
+        path=path,
+        template=template,
+        name=name,
+        model_type=model_type,
+        width=width,
+        height=height,
+        description=description,
+        dry_run=dry_run,
+    )
 
 
 @mcp.tool()
