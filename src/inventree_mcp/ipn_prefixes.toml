@@ -1,0 +1,18 @@
+# IPN prefix for each top-level part category, used by next_ipn.
+# The key is the top-level category name exactly as InvenTree shows it.
+# A top-level category missing here makes next_ipn fail with an error that
+# names it: add it here rather than letting a prefix be invented.
+
+[prefixes]
+"Capacitors" = "CAP"
+"Circuit Protections" = "PRO"
+"Connectors" = "CON"
+"Crystals and Oscillators" = "CLK"
+"Diodes" = "DIO"
+"Inductors" = "IND"
+"Integrated Circuits" = "ICS"
+"Mechanicals" = "MEC"
+"Power Management" = "PWR"
+"RF" = "RFC"
+"Resistors" = "RES"
+"Transistors" = "TRA"

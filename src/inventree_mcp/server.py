@@ -8,7 +8,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import read_tools
+from . import ipn, read_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -91,6 +91,20 @@ async def find_part(query: str) -> list[dict[str, Any]]:
     (pk, location path, quantity). An empty list means no match. No fuzzy matches.
     """
     return await read_tools.find_part(api, query)
+
+
+@mcp.tool()
+async def next_ipn(category: int) -> dict[str, Any]:
+    """The next free IPN for a new part in this category, e.g. "RES-0082".
+
+    `category` is a category pk from list_categories. The prefix comes from the
+    category's top-level category; the number is the highest IPN number across
+    all parts + 1, zero-padded to 4 digits. The number is NOT reserved:
+    create_part checks again that the IPN is unused just before it writes.
+    A top-level category with no prefix is an error naming the category: ask the
+    user which prefix to use. Never invent one.
+    """
+    return await ipn.next_ipn(api, category)
 
 
 def main() -> None:
