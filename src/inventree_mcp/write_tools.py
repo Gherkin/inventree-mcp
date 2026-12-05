@@ -4,6 +4,8 @@ create_part adds a new component. The API has no transaction across calls, so a
 failure after the part exists removes what this call created (the part, and a
 manufacturer company it made). Never creates categories or parameter templates.
 
+update_part changes the name, description, keywords or IPN of an existing part.
+
 add_stock puts a quantity of a part into a stock location.
 """
 
@@ -339,6 +341,82 @@ async def create_part(
         "manufacturer_company_created": created_company is not None,
         "supplier_part": supplier_part_pk,
     }
+
+
+# The part fields update_part may change, in the order they are shown.
+PART_FIELDS = ("name", "description", "keywords", "IPN")
+
+
+async def _part(api: Api, pk: int) -> dict[str, Any]:
+    part = await api("GET", f"/api/part/{pk}/")
+    if not isinstance(part, dict) or "pk" not in part:
+        raise ToolError(f"unexpected response for part {pk}")
+    return part
+
+
+def _part_fields(part: dict[str, Any]) -> dict[str, str]:
+    return {f: part.get(f) or "" for f in PART_FIELDS}
+
+
+async def update_part(
+    api: Api,
+    base_url: str,
+    *,
+    part: int,
+    name: str | None = None,
+    description: str | None = None,
+    keywords: str | None = None,
+    ipn: str | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    current_part = await _part(api, part)
+    current = _part_fields(current_part)
+    wanted = {"name": name, "description": description, "keywords": keywords, "IPN": ipn}
+    changes = {
+        f: {"from": current[f], "to": _clean(v)}
+        for f, v in wanted.items()
+        if v is not None and _clean(v) != current[f]
+    }
+
+    problems: list[str] = []
+    if "name" in changes and not changes["name"]["to"]:
+        problems.append("name cannot be empty")
+    if "IPN" in changes:
+        new_ipn = changes["IPN"]["to"]
+        if not new_ipn:
+            problems.append("IPN cannot be empty")
+        else:
+            key = new_ipn.casefold()
+            for p in await _get_list(api, "/api/part/", search=new_ipn):
+                if p.get("pk") != part and _clean(p.get("IPN")).casefold() == key:
+                    problems.append(f"IPN {new_ipn} is already used by part {p['pk']} ({p.get('name')})")
+    if problems:
+        raise ToolError(f"cannot update part {part}: " + "; ".join(problems))
+
+    result: dict[str, Any] = {"pk": part, "url": f"{base_url}/web/part/{part}/", "current": current}
+    if dry_run:
+        result.update(
+            dry_run=True,
+            changes=changes,
+            note="Nothing was written." if changes else "Nothing to change; these are the current values.",
+        )
+        return result
+    if not changes:
+        raise ToolError(f"nothing to change on part {part}: every given field already has that value")
+
+    await api("PATCH", f"/api/part/{part}/", json={f: c["to"] for f, c in changes.items()})
+    try:
+        after = _part_fields(await _part(api, part))
+    except ToolError as exc:
+        raise ToolError(f"part {part} was updated, but reading it back failed: {exc}. Do not repeat the write.") from None
+    not_applied = [f for f, c in changes.items() if after[f] != c["to"]]
+    if not_applied:
+        raise ToolError(
+            f"part {part} was updated, but these fields read back different from what was sent: "
+            + "; ".join(f"{f}: sent {changes[f]['to']!r}, now {after[f]!r}" for f in not_applied)
+        )
+    result.update(dry_run=False, changes=changes, current=after)
+    return result
 
 
 STOCK_MODES = ("new", "add")

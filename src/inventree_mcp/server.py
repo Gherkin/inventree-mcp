@@ -171,6 +171,38 @@ async def create_part(
 
 
 @mcp.tool()
+async def update_part(
+    part: int,
+    name: str | None = None,
+    description: str | None = None,
+    keywords: str | None = None,
+    ipn: str | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Change the name, description, keywords or IPN of an existing part.
+
+    dry_run defaults to TRUE: it returns the current values and the changes (from, to)
+    without writing. Show the changes to the user, then call again with dry_run=false.
+    Call with only `part` to read the current values.
+    - part: part pk (from find_part).
+    - Leave a field out (null) to keep it. An empty string clears description or
+      keywords; name and IPN cannot be empty. A new IPN must not be used by another part.
+    Labels print the description: after shortening it, check with preview_label.
+    Returns pk, the web URL, the current values (after the write) and the changes.
+    """
+    return await write_tools.update_part(
+        api,
+        get_client().base_url,
+        part=part,
+        name=name,
+        description=description,
+        keywords=keywords,
+        ipn=ipn,
+        dry_run=dry_run,
+    )
+
+
+@mcp.tool()
 async def add_stock(
     part: int,
     location: int,
