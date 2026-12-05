@@ -1,0 +1,182 @@
+"""Read-only lookups the inventree-add skill needs before it writes anything.
+
+Each function takes `api`, an async callable `api(method, path, **kwargs)` that
+returns decoded JSON and raises ToolError on failure (server.api).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+Api = Callable[..., Awaitable[Any]]
+
+MAX_EXAMPLES = 3
+
+
+def _results(body: Any) -> list[dict[str, Any]]:
+    """A list endpoint returns a plain list without `limit`, a page with it."""
+    if isinstance(body, dict) and "results" in body:
+        body = body["results"]
+    if not isinstance(body, list):
+        raise ToolError(f"unexpected response: expected a list, got {type(body).__name__}")
+    return body
+
+
+async def _get_list(api: Api, path: str, **params: Any) -> list[dict[str, Any]]:
+    return _results(await api("GET", path, params=params or None))
+
+
+async def list_categories(api: Api) -> list[dict[str, Any]]:
+    categories = await _get_list(api, "/api/part/category/")
+    rows = [
+        {"pk": c["pk"], "pathstring": c["pathstring"], "part_count": c.get("part_count")}
+        for c in categories
+    ]
+    return sorted(rows, key=lambda row: row["pathstring"].casefold())
+
+
+async def list_locations(api: Api) -> list[dict[str, Any]]:
+    locations = await _get_list(api, "/api/stock/location/")
+    rows = [
+        {"pk": loc["pk"], "pathstring": loc["pathstring"], "description": loc.get("description") or ""}
+        for loc in locations
+    ]
+    return sorted(rows, key=lambda row: row["pathstring"].casefold())
+
+
+async def category_parameters(api: Api, category: int) -> dict[str, Any]:
+    categories = {c["pk"]: c for c in await _get_list(api, "/api/part/category/")}
+    if category not in categories:
+        raise ToolError(f"no part category with pk {category}; use list_categories")
+
+    # The category first, then its parents, nearest first.
+    chain: list[int] = []
+    pk: int | None = category
+    while pk is not None and pk in categories and pk not in chain:
+        chain.append(pk)
+        pk = categories[pk].get("parent")
+
+    # In 1.7.5 this endpoint has no category filter in its schema, so fetch all
+    # templates and keep those of the category and its parents here.
+    templates = await _get_list(api, "/api/part/category/parameters/")
+    # A template set on the category itself wins over one set on a parent.
+    template_rows: list[dict[str, Any]] = []
+    seen_templates: set[int] = set()
+    for cat_pk in chain:
+        level = []
+        for t in templates:
+            if t.get("category") != cat_pk or t.get("template") in seen_templates:
+                continue
+            seen_templates.add(t["template"])
+            detail = t.get("template_detail") or {}
+            level.append(
+                {
+                    "name": detail.get("name") or "",
+                    "units": detail.get("units") or "",
+                    "choices": detail.get("choices") or "",
+                    "default_value": t.get("default_value") or "",
+                    "from_category": categories[cat_pk]["pathstring"],
+                }
+            )
+        template_rows.extend(sorted(level, key=lambda r: r["name"].casefold()))
+
+    parts = await _get_list(
+        api, "/api/part/", category=category, cascade="false", parameters="true"
+    )
+    used: dict[str, dict[str, Any]] = {}
+    for part in parts:
+        for param in part.get("parameters") or []:
+            detail = param.get("template_detail") or {}
+            name = detail.get("name")
+            if not name:
+                continue
+            row = used.setdefault(
+                name, {"name": name, "units": detail.get("units") or "", "parts": set(), "values": Counter()}
+            )
+            row["parts"].add(part["pk"])
+            value = (param.get("data") or "").strip()
+            if value:
+                row["values"][value] += 1
+
+    used_rows = [
+        {
+            "name": row["name"],
+            "units": row["units"],
+            "part_count": len(row["parts"]),
+            "examples": [value for value, _ in row["values"].most_common(MAX_EXAMPLES)],
+        }
+        for row in used.values()
+    ]
+    used_rows.sort(key=lambda r: (-r["part_count"], r["name"].casefold()))
+
+    return {
+        "category": {"pk": category, "pathstring": categories[category]["pathstring"]},
+        "templates": template_rows,
+        "used_by_existing_parts": used_rows,
+        "parts_in_category": len(parts),
+    }
+
+
+async def find_part(api: Api, query: str) -> list[dict[str, Any]]:
+    needle = query.strip()
+    if not needle:
+        raise ToolError("query is empty")
+    key = needle.casefold()
+
+    # The API's SKU= and MPN= filters are exact but case-sensitive, so search
+    # broadly and keep only exact matches, ignoring case.
+    supplier_parts = await _get_list(api, "/api/company/part/", search=needle)
+    manufacturer_parts = await _get_list(api, "/api/company/part/manufacturer/", search=needle)
+    parts = await _get_list(api, "/api/part/", search=needle)
+
+    matched: dict[int, list[str]] = {}
+
+    def hit(part_pk: Any, how: str) -> None:
+        if isinstance(part_pk, int):
+            reasons = matched.setdefault(part_pk, [])
+            if how not in reasons:
+                reasons.append(how)
+
+    for sp in supplier_parts:
+        if (sp.get("SKU") or "").casefold() == key:
+            hit(sp.get("part"), "SKU")
+    for mp in manufacturer_parts:
+        if (mp.get("MPN") or "").casefold() == key:
+            hit(mp.get("part"), "MPN")
+
+    part_rows = {p["pk"]: p for p in parts}
+    for p in parts:
+        if (p.get("IPN") or "").casefold() == key:
+            hit(p["pk"], "IPN")
+        if key in {word.casefold() for word in (p.get("keywords") or "").split()}:
+            hit(p["pk"], "keywords")
+
+    results = []
+    for part_pk in sorted(matched):
+        part = part_rows.get(part_pk)
+        if part is None:
+            part = await api("GET", f"/api/part/{part_pk}/")
+        stock = await _get_list(
+            api, "/api/stock/", part=part_pk, in_stock="true", location_detail="true"
+        )
+        results.append(
+            {
+                "pk": part_pk,
+                "IPN": part.get("IPN"),
+                "name": part.get("name"),
+                "matched_on": matched[part_pk],
+                "stock": [
+                    {
+                        "pk": item["pk"],
+                        "location": (item.get("location_detail") or {}).get("pathstring"),
+                        "quantity": item.get("quantity"),
+                    }
+                    for item in stock
+                ],
+            }
+        )
+    return results

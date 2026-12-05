@@ -8,6 +8,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import read_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -50,6 +51,44 @@ async def health() -> dict[str, Any]:
         "api_version": info.get("apiVersion"),
         "instance": info.get("instance"),
     }
+
+
+@mcp.tool()
+async def list_categories() -> list[dict[str, Any]]:
+    """The part category tree: pk, pathstring (e.g. "Resistors/Surface Mount") and part_count."""
+    return await read_tools.list_categories(api)
+
+
+@mcp.tool()
+async def category_parameters(category: int) -> dict[str, Any]:
+    """The parameters a new part in this category should have.
+
+    `category` is a category pk from list_categories.
+    - templates: the category parameter templates of the category and its parents
+      (name, units, choices, default_value, from_category).
+    - used_by_existing_parts: the parameters parts already in this category use
+      (not its subcategories), with part_count and up to 3 example values each.
+      Follow the value format of the examples, e.g. "10kΩ", "250mW", "±1%".
+    """
+    return await read_tools.category_parameters(api, category)
+
+
+@mcp.tool()
+async def list_locations() -> list[dict[str, Any]]:
+    """Stock locations: pk, pathstring and description."""
+    return await read_tools.list_locations(api)
+
+
+@mcp.tool()
+async def find_part(query: str) -> list[dict[str, Any]]:
+    """Duplicate check: find parts whose supplier SKU, MPN, IPN or a keyword equals `query`.
+
+    The match is exact and ignores case; a keyword is one whitespace-separated word
+    of the part's keywords (old IPNs such as RES-000066-00 are kept there).
+    Returns each matching part (pk, IPN, name, matched_on) with its stock items
+    (pk, location path, quantity). An empty list means no match. No fuzzy matches.
+    """
+    return await read_tools.find_part(api, query)
 
 
 def main() -> None:

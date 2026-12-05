@@ -1,0 +1,23 @@
+{
+ "/api/part/category/": "categories.json",
+ "/api/part/category/parameters/": "category_templates.json",
+ "/api/part/?cascade=false&category=62&parameters=true": "parts_category62.json",
+ "/api/stock/location/": "locations.json",
+ "/api/part/66/": "part_66.json",
+ "/api/stock/?in_stock=true&location_detail=true&part=66": "stock_part66.json",
+ "/api/company/part/?search=C17902": "supplier_search_C17902.json",
+ "/api/company/part/manufacturer/?search=C17902": "manufacturer_search_C17902.json",
+ "/api/part/?search=C17902": "part_search_C17902.json",
+ "/api/company/part/?search=1206w4f1002t5e": "supplier_search_mpn_lower.json",
+ "/api/company/part/manufacturer/?search=1206w4f1002t5e": "manufacturer_search_mpn_lower.json",
+ "/api/part/?search=1206w4f1002t5e": "part_search_mpn_lower.json",
+ "/api/company/part/?search=res-000066-00": "supplier_search_old_ipn.json",
+ "/api/company/part/manufacturer/?search=res-000066-00": "manufacturer_search_old_ipn.json",
+ "/api/part/?search=res-000066-00": "part_search_old_ipn.json",
+ "/api/company/part/?search=C99999999": "supplier_search_missing.json",
+ "/api/company/part/manufacturer/?search=C99999999": "manufacturer_search_missing.json",
+ "/api/part/?search=C99999999": "part_search_missing.json",
+ "/api/company/part/?search=10k": "supplier_search_10k.json",
+ "/api/company/part/manufacturer/?search=10k": "manufacturer_search_10k.json",
+ "/api/part/?search=10k": "part_search_10k.json"
+}
