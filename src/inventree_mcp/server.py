@@ -8,7 +8,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import ipn, read_tools
+from . import ipn, read_tools, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -105,6 +105,56 @@ async def next_ipn(category: int) -> dict[str, Any]:
     user which prefix to use. Never invent one.
     """
     return await ipn.next_ipn(api, category)
+
+
+@mcp.tool()
+async def create_part(
+    category: int,
+    name: str,
+    ipn: str,
+    description: str = "",
+    keywords: str = "",
+    parameters: dict[str, str] | None = None,
+    manufacturer: str | None = None,
+    mpn: str | None = None,
+    supplier: str | None = None,
+    sku: str | None = None,
+    link: str | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Create a component: the part, its parameters, a manufacturer part and a supplier part.
+
+    dry_run defaults to TRUE: it checks everything without writing and returns the plan.
+    Show the plan to the user, then call again with dry_run=false.
+
+    - category: pk from list_categories. Categories are never created.
+    - ipn: from next_ipn; must be unused.
+    - parameters: template name -> value, e.g. {"Resistance": "10kΩ"}. Every name must be an
+      existing template (see category_parameters); templates are never created. InvenTree
+      converts values of templates with units and rejects ones it cannot convert.
+    - manufacturer + mpn: the company is found by exact name, or created as a manufacturer.
+    - supplier + sku (+ link): the supplier company must exist, e.g. "LCSC Electronics".
+    If a step fails after the part was created, the part (and a manufacturer company this
+    call created) is deleted again, and the error says what was removed.
+    Returns pk, IPN and the web URL of the new part.
+    """
+    client = get_client()
+    return await write_tools.create_part(
+        api,
+        client.base_url,
+        category=category,
+        name=name,
+        description=description,
+        ipn=ipn,
+        keywords=keywords,
+        parameters=parameters,
+        manufacturer=manufacturer,
+        mpn=mpn,
+        supplier=supplier,
+        sku=sku,
+        link=link,
+        dry_run=dry_run,
+    )
 
 
 def main() -> None:

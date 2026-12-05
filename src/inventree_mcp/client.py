@@ -31,6 +31,11 @@ class InvenTreeClient:
             transport=transport,
         )
 
+    @property
+    def base_url(self) -> str:
+        """INVENTREE_URL without a trailing slash; never holds the token."""
+        return self._config.url
+
     async def aclose(self) -> None:
         await self._http.aclose()
 
