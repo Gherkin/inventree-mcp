@@ -166,6 +166,40 @@ async def _rollback(api: Api, part_pk: int, ipn: str, company_pk: int | None) ->
     return removed, left
 
 
+async def _clean_up_failed_part_post(api: Api, part_body: dict[str, Any], error: str) -> str:
+    """After POST /api/part/ failed, find and remove a part it may still have saved.
+
+    A timeout or dropped connection can come after InvenTree saved the part. _plan
+    checked the IPN was unused, so a part with this IPN, name and category is ours.
+    Returns the message for the agent.
+    """
+    ipn = part_body["IPN"]
+    retry = f"Check with find_part {ipn!r} before trying again."
+    try:
+        key = ipn.casefold()
+        found = [
+            p for p in await _get_list(api, "/api/part/", search=ipn)
+            if _clean(p.get("IPN")).casefold() == key
+            and p.get("name") == part_body["name"]
+            and p.get("category") == part_body["category"]
+        ]
+    except ToolError as exc:
+        return f"{error}. The part may still have been created, and checking failed ({exc}). {retry}"
+    if not found:
+        return (
+            f"{error}. No part with IPN {ipn} was found, so nothing was rolled back. "
+            f"A slow server may still save it. {retry}"
+        )
+    if len(found) > 1:
+        pks = ", ".join(str(p["pk"]) for p in found)
+        return f"{error}. Parts {pks} all have IPN {ipn}; nothing was rolled back. Delete the extra ones by hand."
+    removed, left = await _rollback(api, found[0]["pk"], ipn, None)
+    message = f"{error}. The part was created anyway. Rolled back: {'; '.join(removed) or 'nothing'}."
+    if left:
+        message += " NOT rolled back: " + "; ".join(left) + "."
+    return message
+
+
 async def create_part(
     api: Api,
     base_url: str,
@@ -208,7 +242,15 @@ async def create_part(
     # Without this, InvenTree copies the category's templates (with default values)
     # onto the part, and our own parameter POSTs would clash with them.
     part_body["copy_category_parameters"] = False
-    part = await api("POST", "/api/part/", json=part_body)
+    try:
+        part = await api("POST", "/api/part/", json=part_body)
+    except ToolError as exc:
+        raise ToolError(await _clean_up_failed_part_post(api, part_body, f"POST /api/part/ failed: {exc}")) from None
+    except BaseException:
+        # Cancelled mid-request: the part may still have been saved.
+        with anyio.CancelScope(shield=True):
+            await _clean_up_failed_part_post(api, part_body, "cancelled")
+        raise
     part_pk = part["pk"]
     ipn_value = plan["part"]["IPN"]
     created_company: int | None = None

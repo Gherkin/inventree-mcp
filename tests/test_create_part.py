@@ -36,12 +36,17 @@ WRITES = {"POST", "PATCH", "PUT", "DELETE"}
 class FakeInvenTree:
     """Enough of the API for create_part. `bad_values` are parameter data that fail with 400."""
 
-    def __init__(self, parts=(), bad_values=(), undeletable=False, fail_paths=(), empty_paths=()):
+    def __init__(
+        self, parts=(), bad_values=(), undeletable=False, fail_paths=(), empty_paths=(),
+        part_post_timeout=None,
+    ):
         self.parts = {p["pk"]: dict(p) for p in parts}
         self.companies = {c["pk"]: dict(c) for c in COMPANIES}
         self.bad_values = set(bad_values)
         self.fail_paths = set(fail_paths)
         self.empty_paths = set(empty_paths)
+        # "before_save" or "after_save": POST /api/part/ times out, with or without saving.
+        self.part_post_timeout = part_post_timeout
         self.undeletable = undeletable
         self.log: list[tuple[str, str, dict | None]] = []
         self.next_pk = 100
@@ -78,8 +83,12 @@ class FakeInvenTree:
         if method == "POST" and path in self.empty_paths:
             return httpx.Response(204)
         if method == "POST" and path == "/api/part/":
+            if self.part_post_timeout == "before_save":
+                raise httpx.ReadTimeout("timed out", request=request)
             pk = self._pk()
             self.parts[pk] = {"pk": pk, "active": True, **body}
+            if self.part_post_timeout == "after_save":
+                raise httpx.ReadTimeout("timed out", request=request)
             return httpx.Response(201, json=self.parts[pk])
         if method == "POST" and path == "/api/parameter/":
             if body["data"] in self.bad_values:
@@ -317,6 +326,56 @@ async def test_rollback_after_unexpected_response(fake):
         await server.create_part(**args(), dry_run=False)
     assert 101 not in inv.parts
     assert not any(c["name"].startswith("UNI-ROYAL") for c in inv.companies.values())
+
+
+async def test_part_saved_before_timeout_is_rolled_back(fake):
+    inv = fake(part_post_timeout="after_save")
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(**args(), dry_run=False)
+    message = str(excinfo.value)
+    assert "POST /api/part/ failed: timeout: POST /api/part/" in message
+    assert "The part was created anyway. Rolled back: part 101 (RES-0082)" in message
+    assert "NOT rolled back" not in message
+    assert inv.writes() == [
+        ("POST", "/api/part/"),
+        ("PATCH", "/api/part/101/"),
+        ("DELETE", "/api/part/101/"),
+    ]
+    assert inv.parts == {}
+
+
+async def test_timeout_without_a_saved_part_says_to_check(fake):
+    inv = fake(part_post_timeout="before_save")
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(**args(), dry_run=False)
+    message = str(excinfo.value)
+    assert "No part with IPN RES-0082 was found, so nothing was rolled back" in message
+    assert "find_part 'RES-0082'" in message
+    assert inv.writes() == [("POST", "/api/part/")]
+
+
+async def test_timeout_does_not_touch_another_part_with_the_ipn(fake, monkeypatch):
+    # Someone made a different part with the IPN after the plan check: leave it alone.
+    inv = fake(part_post_timeout="before_save")
+    original_plan = server.write_tools._plan
+
+    async def plan_then_race(*a, **kw):
+        result = await original_plan(*a, **kw)
+        inv.parts[50] = {"pk": 50, "IPN": "RES-0082", "name": "other", "category": RESISTORS_SMD, "active": True}
+        return result
+
+    monkeypatch.setattr(server.write_tools, "_plan", plan_then_race)
+    with pytest.raises(ToolError, match="No part with IPN RES-0082 was found"):
+        await server.create_part(**args(), dry_run=False)
+    assert 50 in inv.parts
+    assert inv.writes() == [("POST", "/api/part/")]
+
+
+async def test_rejected_part_post_deletes_nothing(fake):
+    inv = fake(fail_paths={"/api/part/"})
+    with pytest.raises(ToolError, match="POST /api/part/ failed: 400.*No part with IPN RES-0082 was found"):
+        await server.create_part(**args(), dry_run=False)
+    assert inv.writes() == [("POST", "/api/part/")]
 
 
 # MCP surface
