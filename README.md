@@ -63,6 +63,7 @@ The server reads the config on the first tool call, not at start-up. A wrong con
 | `category_parameters(category)` | The category parameter templates of the category and its parents, plus the parameters existing parts in the category use, with up to 3 example values each. |
 | `list_locations` | Stock locations: `pk`, `pathstring`, `description`. |
 | `find_part(query)` | Duplicate check. Parts whose supplier SKU, MPN, IPN or a keyword (old IPNs live there) equals `query`, ignoring case. Each with its in-stock items. No fuzzy matches. |
+| `next_ipn(category)` | The next IPN, `PREFIX-NNNN`. The prefix comes from the top-level category, via `src/inventree_mcp/ipn_prefixes.toml`. The number is the highest across all parts + 1. Not reserved. A top-level category missing from the table is an error. |
 
 ## Development
 
