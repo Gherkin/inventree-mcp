@@ -33,6 +33,8 @@ POLL_TIMEOUT_SECONDS = 120.0
 TOOL_TIMEOUT_SECONDS = 60.0
 # zbarimg exits with 4 when the image holds no barcode.
 ZBAR_NOTHING_FOUND = 4
+# A template is a small HTML file; anything bigger is not one to return as text.
+MAX_SOURCE_BYTES = 1024 * 1024
 
 
 async def list_label_templates(api: Api, model_type: str) -> list[dict[str, Any]]:
@@ -42,6 +44,22 @@ async def list_label_templates(api: Api, model_type: str) -> list[dict[str, Any]
         for t in rows
         if t.get("model_type") == model_type and t.get("enabled", True)
     ]
+
+
+async def get_label_template(api: Api, download: Download, template: int) -> dict[str, Any]:
+    """A template's fields and its HTML source, as a starting point for a new or changed one."""
+    t = await api("GET", f"/api/label/template/{template}/")
+    if not isinstance(t, dict) or t.get("pk") != template or not t.get("template"):
+        raise ToolError(f"unexpected response for label template {template}")
+    data = await download(t["template"])
+    if len(data) > MAX_SOURCE_BYTES:
+        raise ToolError(f"template file is {len(data)} bytes; the limit here is {MAX_SOURCE_BYTES}")
+    keys = ("pk", "name", "description", "model_type", "width", "height", "revision", "enabled")
+    return {
+        **{k: t.get(k) for k in keys},
+        "filename": Path(t["template"]).name,
+        "source": data.decode("utf-8", errors="replace"),
+    }
 
 
 def _check_items(items: list[int]) -> None:

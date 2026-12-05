@@ -68,6 +68,14 @@ class FakeInvenTree:
             assert request.url.params.get("enabled") == "true"
             # Return one row of another type too: the tool must not trust the filter blindly.
             return httpx.Response(200, json=[t for t in TEMPLATES if t["model_type"] == mt] + [TEMPLATES[2]])
+        if method == "GET" and path.startswith("/api/label/template/"):
+            pk = int(path.split("/")[4])
+            rows = [t for t in TEMPLATES if t["pk"] == pk]
+            if not rows:
+                return httpx.Response(404, json={"detail": "No LabelTemplate matches the given query."})
+            return httpx.Response(200, json={**rows[0], "revision": 9})
+        if method == "GET" and path == "/media/location_62.html":
+            return httpx.Response(200, content="<html>{% load barcode %} Ω</html>".encode())
         if method == "POST" and path == "/api/label/print/":
             self.posts.append(json.loads(request.read()))
             return httpx.Response(201, json=self.job(self.polls == 0))
@@ -98,6 +106,31 @@ async def test_list_label_templates(install_client):
         {"pk": 9, "name": "Sample QR", "description": "d", "width": 50.0},
         {"pk": 17, "name": "Location 62x10", "description": "62 mm", "width": 55.15},
     ]
+
+
+async def test_get_label_template(install_client):
+    fake = FakeInvenTree()
+    install_client(fake)
+    result = await server.get_label_template(17)
+    assert result["source"] == "<html>{% load barcode %} Ω</html>"
+    assert result["filename"] == "location_62.html"
+    assert (result["pk"], result["model_type"], result["width"], result["height"], result["revision"]) == (
+        17, "stocklocation", 55.15, 58.928, 9,
+    )
+    assert all(m == "GET" for m, _ in fake.log)
+
+
+async def test_get_label_template_missing(install_client):
+    install_client(FakeInvenTree())
+    with pytest.raises(ToolError, match="404"):
+        await server.get_label_template(99)
+
+
+async def test_get_label_template_too_big(make_client, monkeypatch):
+    monkeypatch.setattr(labels, "MAX_SOURCE_BYTES", 10)
+    client = make_client(FakeInvenTree())
+    with pytest.raises(ToolError, match="bytes"):
+        await labels.get_label_template(client.request, client.download, 17)
 
 
 @needs_tools

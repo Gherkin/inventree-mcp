@@ -69,6 +69,7 @@ The server reads the config on the first tool call, not at start-up. A wrong con
 | `add_stock(part, location, quantity, mode, stock_item)` | Writes at once, no dry run. `mode="new"` creates a stock item (`POST /api/stock/`). `mode="add"` adds to the existing item `stock_item` (`POST /api/stock/add/`); that item must be stock of `part` in `location`. The mode is the user's choice, not the tool's. Returns the stock item `pk`, its location path and its new quantity. |
 | `attach_datasheet(part, source, replace)` | Writes at once, no dry run. Uploads a PDF as a part attachment with the comment `datasheet`, which the label QR code links to. `source` is an LCSC SKU (the real PDF link is read from `lcsc.com/datasheet/<SKU>.pdf`), an http(s) URL or an absolute local file path. The file must start with `%PDF` and be at most 100 MB. If the part already has a `datasheet` attachment, it skips unless `replace=true`; then the new file is uploaded first and the old one deleted. Downloads use a separate HTTP client that never carries the token. |
 | `list_label_templates(model_type)` | Enabled label templates for `stockitem`, `stocklocation`, `part`, ...: `pk`, `name`, `description`, `width` (mm). |
+| `get_label_template(template)` | Read-only. A template's fields (`name`, `model_type`, `width`, `height`, `revision`, ...), its `filename` and its HTML `source`, downloaded from the instance. The starting point for a new or changed template. |
 | `preview_label(template, items)` | Renders labels without printing: `POST /api/label/print/` with plugin `inventreelabel`, polls `/api/data-output/<pk>/` until complete, downloads the PDF and rasterises it with `pdftocairo -png -r 300`. Returns the PDF path and per page the PNG path, its pixel size and every barcode `zbarimg` decodes. Files go to a new `/tmp/inventree-label-*` directory. |
 | `print_label(template, items, copies)` | Prints at once, no dry run: the same call with plugin `inventreelabelmachine`, the machine from `INVENTREE_LABEL_MACHINE` and `driver_options.copies`. Polls until complete; a job error is a tool error. Also returns the machine's `status` and `machine_errors`. |
 
@@ -76,7 +77,7 @@ The label tools need `pdftocairo` (poppler) and `zbarimg` (zbar) on `PATH`.
 
 ## Label templates
 
-Template sources live on the instance only, not in this repo. To change one, or add a new one, write the HTML locally and upload it:
+Template sources live on the instance only, not in this repo. To change one, or add a new one, get the source of an existing template with `get_label_template`, write the HTML locally and upload it:
 
 ```sh
 # replace the source of template 17

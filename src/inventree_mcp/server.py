@@ -234,6 +234,18 @@ async def list_label_templates(model_type: str) -> list[dict[str, Any]]:
 
 
 @mcp.tool()
+async def get_label_template(template: int) -> dict[str, Any]:
+    """Download a label template's HTML source. Read-only.
+
+    template: pk from list_label_templates. Returns pk, name, description, model_type,
+    width, height (mm), revision, enabled, filename and source (the HTML text).
+    Use it as the starting point for a new or changed template: save it, edit it,
+    upload it with the inventree-label-upload command, then check with preview_label.
+    """
+    return await labels.get_label_template(api, download, template)
+
+
+@mcp.tool()
 async def preview_label(template: int, items: list[int]) -> dict[str, Any]:
     """Render labels to PNG without printing. Nothing is written to the inventory.
 
