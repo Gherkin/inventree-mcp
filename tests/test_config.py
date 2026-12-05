@@ -73,15 +73,33 @@ def test_token_file_with_bom_is_accepted(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "url", ["http://admin:hunter2@inv.test/api", "ftp://admin:hunter2@inv.test", "http://admin:hunter2@inv.test:80x"]
+    "url",
+    [
+        "http://admin:hunter2@inv.test/api",
+        "ftp://admin:hunter2@inv.test",
+        "http://admin:hunter2@inv.test:80x",
+        "http://admin:hun/ter2@inv.test",
+        "http://admin:hun#ter2@inv.test",
+        "http://admin:hun?ter2@inv.test",
+        "admin:hunter2@inv.test",
+        "//admin:hunter2@inv.test",
+        "http:/admin:hunter2@inv.test",
+        "http://admin:hunter2@inv.test",
+    ],
 )
-def test_url_password_not_in_error(tmp_path, url):
+def test_url_with_userinfo_is_rejected_without_echo(tmp_path, url):
     token_file = tmp_path / "token"
     token_file.write_text("abc123")
-    with pytest.raises(ConfigError) as exc:
+    with pytest.raises(ConfigError, match="must not contain '@'") as exc:
         load_config({"INVENTREE_URL": url, "INVENTREE_TOKEN_FILE": str(token_file)})
-    assert "hunter2" not in str(exc.value)
-    assert "inv.test" in str(exc.value)
+    assert "hun" not in str(exc.value)
+
+
+def test_non_utf8_token_file_is_config_error(tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("abc123", encoding="utf-16")
+    with pytest.raises(ConfigError, match="not UTF-8 text"):
+        load_config({"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(token_file)})
 
 
 def test_empty_token_file(tmp_path):

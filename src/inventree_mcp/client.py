@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import json
+import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -65,16 +67,23 @@ class InvenTreeClient:
 
     def _redact(self, text: str) -> str:
         # Defence in depth: nothing above should hold the token, but make sure.
-        # Also catch the JSON-escaped form: _format_error re-encodes JSON bodies,
-        # which escapes '"' and '\' in a token.
+        # Also catch the escaped forms the token can take in error text: JSON
+        # (re-encoded bodies), HTML (text bodies) and percent-encoding (Location).
         token = self._config.token
-        escaped = json.dumps(token, ensure_ascii=False)[1:-1]
-        return text.replace(token, "<redacted>").replace(escaped, "<redacted>")
+        forms = {
+            token,
+            json.dumps(token, ensure_ascii=False)[1:-1],
+            html.escape(token),
+            urllib.parse.quote(token, safe=""),
+        }
+        for form in forms:
+            text = text.replace(form, "<redacted>")
+        return text
 
 
 def _format_error(response: httpx.Response, redact: Callable[[str], str]) -> str:
     if response.has_redirect_location:
-        location = redact(response.headers["Location"])[:MAX_ERROR_BODY]
+        location = _truncate(redact(response.headers["Location"]))
         return (
             f"{response.status_code} redirect to {location}"
             " (check INVENTREE_URL and the request path)"
@@ -84,7 +93,11 @@ def _format_error(response: httpx.Response, redact: Callable[[str], str]) -> str
     except ValueError:
         body = response.text.strip() or response.reason_phrase
     # Redact before truncating: a cut-off token would no longer match.
-    body = redact(body)
-    if len(body) > MAX_ERROR_BODY:
-        body = body[:MAX_ERROR_BODY] + " ..."
-    return f"{response.status_code} {body}"
+    # Redact before truncating: a cut-off token would no longer match.
+    return f"{response.status_code} {_truncate(redact(body))}"
+
+
+def _truncate(text: str) -> str:
+    if len(text) > MAX_ERROR_BODY:
+        return text[:MAX_ERROR_BODY] + " ..."
+    return text
