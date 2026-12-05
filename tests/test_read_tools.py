@@ -193,17 +193,31 @@ async def test_find_part_by_old_ipn_in_keywords(recorded):
     assert [(r["pk"], r["matched_on"]) for r in result] == [(66, ["keywords"])]
 
 
-async def test_find_part_keyword_next_to_comma(recorded):
-    # Synthetic: comma-separated keywords on the recorded part 66.
-    part = dict(load("part_66.json"), keywords="RES-000066-00, 10k")
+def keyword_case(recorded, keywords: str, needle: str) -> None:
+    # Synthetic: the recorded part 66 with the given keywords, found by `needle`.
+    part = dict(load("part_66.json"), keywords=keywords)
     recorded(
         {
-            "/api/company/part/?search=res-000066-00": [],
-            "/api/company/part/manufacturer/?search=res-000066-00": [],
-            "/api/part/?search=res-000066-00": [part],
+            f"/api/company/part/?search={needle}": [],
+            f"/api/company/part/manufacturer/?search={needle}": [],
+            f"/api/part/?search={needle}": [part],
         }
     )
+
+
+@pytest.mark.parametrize(
+    "keywords",
+    ["RES-000066-00, 10k", "RES-000066-00,10k", "RES-000066-00; 10k", "RES-000066-00;10k"],
+)
+async def test_find_part_keyword_next_to_separator(recorded, keywords):
+    keyword_case(recorded, keywords, "res-000066-00")
     result = await server.find_part("res-000066-00")
+    assert [(r["pk"], r["matched_on"]) for r in result] == [(66, ["keywords"])]
+
+
+async def test_find_part_query_with_trailing_comma(recorded):
+    keyword_case(recorded, "RES-000066-00, 10k", "res-000066-00")
+    result = await server.find_part("res-000066-00, ")
     assert [(r["pk"], r["matched_on"]) for r in result] == [(66, ["keywords"])]
 
 

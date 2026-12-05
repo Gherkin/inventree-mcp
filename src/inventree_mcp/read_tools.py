@@ -125,7 +125,8 @@ async def category_parameters(api: Api, category: int) -> dict[str, Any]:
 
 
 async def find_part(api: Api, query: str) -> list[dict[str, Any]]:
-    needle = query.strip()
+    # Strip separators too: "RES-000066-00," pasted from a list must still match.
+    needle = query.strip().strip(",;").strip()
     if not needle:
         raise ToolError("query is empty")
     key = needle.casefold()
