@@ -1,8 +1,10 @@
-"""create_part: the one write tool that adds a new component.
+"""Write tools.
 
-The API has no transaction across calls, so a failure after the part exists
-removes what this call created (the part, and a manufacturer company it made).
-Never creates categories or parameter templates.
+create_part adds a new component. The API has no transaction across calls, so a
+failure after the part exists removes what this call created (the part, and a
+manufacturer company it made). Never creates categories or parameter templates.
+
+add_stock puts a quantity of a part into a stock location.
 """
 
 from __future__ import annotations
@@ -268,3 +270,66 @@ async def create_part(
         "manufacturer_company_created": created_company is not None,
         "supplier_part": supplier_part_pk,
     }
+
+
+STOCK_MODES = ("new", "add")
+
+
+async def _stock_item(api: Api, pk: int) -> dict[str, Any]:
+    item = await api("GET", f"/api/stock/{pk}/", params={"location_detail": "true"})
+    if not isinstance(item, dict) or "pk" not in item:
+        raise ToolError(f"unexpected response for stock item {pk}")
+    return item
+
+
+def _stock_result(item: dict[str, Any], mode: str) -> dict[str, Any]:
+    return {
+        "mode": mode,
+        "pk": item["pk"],
+        "part": item.get("part"),
+        "location": item.get("location"),
+        "location_path": (item.get("location_detail") or {}).get("pathstring"),
+        "quantity": item.get("quantity"),
+    }
+
+
+async def add_stock(
+    api: Api,
+    *,
+    part: int,
+    location: int,
+    quantity: float,
+    mode: str,
+    stock_item: int | None = None,
+) -> dict[str, Any]:
+    if mode not in STOCK_MODES:
+        raise ToolError(f"mode must be 'new' or 'add', not {mode!r}")
+    if quantity <= 0:
+        raise ToolError(f"quantity must be more than 0, not {quantity}")
+
+    if mode == "new":
+        if stock_item is not None:
+            raise ToolError("stock_item is only for mode='add'; mode='new' always creates a new stock item")
+        created = await api("POST", "/api/stock/", json={"part": part, "location": location, "quantity": quantity})
+        # 1.7.5 returns a list of the created items, one item when there are no serial numbers.
+        if isinstance(created, list) and len(created) == 1:
+            created = created[0]
+        if not isinstance(created, dict) or "pk" not in created:
+            raise ToolError("unexpected response from POST /api/stock/: no stock item pk")
+        return _stock_result(await _stock_item(api, created["pk"]), mode)
+
+    if stock_item is None:
+        raise ToolError("mode='add' needs stock_item: the pk of the stock item to add to (find_part lists them)")
+    item = await _stock_item(api, stock_item)
+    problems = []
+    if item.get("part") != part:
+        problems.append(f"it is stock of part {item.get('part')}, not part {part}")
+    if item.get("location") != location:
+        path = (item.get("location_detail") or {}).get("pathstring")
+        problems.append(f"it is in location {item.get('location')} ({path}), not location {location}")
+    if problems:
+        raise ToolError(f"cannot add to stock item {stock_item}: " + "; ".join(problems))
+
+    await api("POST", "/api/stock/add/", json={"items": [{"pk": stock_item, "quantity": quantity}]})
+    # The add endpoint does not return the item, so read it again for the new quantity.
+    return _stock_result(await _stock_item(api, stock_item), mode)

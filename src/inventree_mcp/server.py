@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -154,6 +154,29 @@ async def create_part(
         sku=sku,
         link=link,
         dry_run=dry_run,
+    )
+
+
+@mcp.tool()
+async def add_stock(
+    part: int,
+    location: int,
+    quantity: float,
+    mode: Literal["new", "add"],
+    stock_item: int | None = None,
+) -> dict[str, Any]:
+    """Put a quantity of a part into a stock location. This writes at once; there is no dry run.
+
+    - part: part pk (from find_part or create_part). location: pk from list_locations.
+    - mode="new": create a new stock item of `quantity`.
+    - mode="add": add `quantity` to the existing stock item `stock_item` (its pk, from
+      find_part). The item must be stock of `part` in `location`.
+    The mode is the user's choice: if the part already has stock in the location,
+    ask whether to add to that item or start a separate one. Never pick for them.
+    Returns the stock item pk, its location path and its new quantity.
+    """
+    return await write_tools.add_stock(
+        api, part=part, location=location, quantity=quantity, mode=mode, stock_item=stock_item
     )
 
 
