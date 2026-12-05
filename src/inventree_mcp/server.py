@@ -144,7 +144,9 @@ async def create_part(
       existing template (see category_parameters); templates are never created. InvenTree
       converts values of templates with units and rejects ones it cannot convert.
     - manufacturer + mpn: the company is found by exact name, or created as a manufacturer.
+      The MPN must not already be on a part under that manufacturer.
     - supplier + sku (+ link): the supplier company must exist, e.g. "LCSC Electronics".
+      The SKU must not already be on a part under that supplier.
     If a step fails after the part was created, the part (and a manufacturer company this
     call created) is deleted again, and the error says what was removed.
     Returns pk, IPN and the web URL of the new part.

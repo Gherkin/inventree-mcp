@@ -38,9 +38,11 @@ class FakeInvenTree:
 
     def __init__(
         self, parts=(), bad_values=(), undeletable=False, fail_paths=(), empty_paths=(),
-        part_post_timeout=None,
+        part_post_timeout=None, supplier_parts=(), manufacturer_parts=(),
     ):
         self.parts = {p["pk"]: dict(p) for p in parts}
+        self.supplier_parts = list(supplier_parts)
+        self.manufacturer_parts = list(manufacturer_parts)
         self.companies = {c["pk"]: dict(c) for c in COMPANIES}
         self.bad_values = set(bad_values)
         self.fail_paths = set(fail_paths)
@@ -76,6 +78,12 @@ class FakeInvenTree:
             return httpx.Response(200, json=TEMPLATES)
         if method == "GET" and path == "/api/company/":
             hits = [c for c in self.companies.values() if search.casefold() in c["name"].casefold()]
+            return httpx.Response(200, json=hits)
+        if method == "GET" and path == "/api/company/part/":
+            hits = [r for r in self.supplier_parts if search.casefold() in r["SKU"].casefold()]
+            return httpx.Response(200, json=hits)
+        if method == "GET" and path == "/api/company/part/manufacturer/":
+            hits = [r for r in self.manufacturer_parts if search.casefold() in r["MPN"].casefold()]
             return httpx.Response(200, json=hits)
 
         if method == "POST" and path in self.fail_paths:
@@ -207,6 +215,30 @@ async def test_two_names_for_one_template_is_an_error(fake):
             **args(parameters={"Resistance": "10kΩ", "resistance ": "10kΩ"}), dry_run=False
         )
     assert inv.writes() == []
+
+
+async def test_dry_run_catches_existing_sku_and_mpn(fake):
+    # C17902 is already RES-0010 (pk 66): it must not be created again under a new IPN.
+    inv = fake(
+        supplier_parts=[{"pk": 1, "part": 66, "supplier": 3, "SKU": "c17902"}],
+        manufacturer_parts=[{"pk": 2, "part": 66, "manufacturer": 4, "MPN": "1206W4F1002T5E"}],
+    )
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(**args(manufacturer="YAGEO"))
+    message = str(excinfo.value)
+    assert "LCSC Electronics SKU C17902 is already on part 66" in message
+    assert "YAGEO MPN 1206W4F1002T5E is already on part 66" in message
+    assert "find_part 'C17902'" in message
+    assert inv.writes() == []
+
+
+async def test_same_sku_or_mpn_under_another_company_is_allowed(fake):
+    fake(
+        supplier_parts=[{"pk": 1, "part": 66, "supplier": 99, "SKU": "C17902"}],
+        manufacturer_parts=[{"pk": 2, "part": 66, "manufacturer": 99, "MPN": "1206W4F1002T5E"}],
+    )
+    result = await server.create_part(**args(manufacturer="YAGEO"))
+    assert result["plan"]["supplier"]["SKU"] == "C17902"
 
 
 async def test_supplier_company_must_be_a_supplier(fake):

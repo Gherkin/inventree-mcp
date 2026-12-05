@@ -34,6 +34,27 @@ async def _find_company(api: Api, name: str) -> list[dict[str, Any]]:
     ]
 
 
+async def _company_part_taken(
+    api: Api, path: str, company_field: str, company: dict[str, Any], code_field: str, code: str
+) -> list[str]:
+    """A problem for each part that already has `code` (SKU or MPN) under `company`.
+
+    InvenTree allows the same SKU or MPN on another part, so without this check a
+    part already in stock would be created a second time under a new IPN.
+    Matches ignore case, as find_part does.
+    """
+    key = code.casefold()
+    rows = [
+        r for r in await _get_list(api, path, search=code)
+        if r.get(company_field) == company["pk"] and _clean(r.get(code_field)).casefold() == key
+    ]
+    return [
+        f"{company['name']} {code_field} {code} is already on part {r.get('part')}; "
+        f"use find_part {code!r} and add_stock instead of a new part"
+        for r in rows
+    ]
+
+
 async def _plan(
     api: Api,
     *,
@@ -107,6 +128,10 @@ async def _plan(
         elif found and not found[0].get("is_manufacturer"):
             problems.append(f"company {found[0]['name']!r} (pk {found[0]['pk']}) is not marked as a manufacturer")
         else:
+            if found:
+                problems.extend(await _company_part_taken(
+                    api, "/api/company/part/manufacturer/", "manufacturer", found[0], "MPN", mpn,
+                ))
             planned_manufacturer = {
                 "name": found[0]["name"] if found else manufacturer,
                 "pk": found[0]["pk"] if found else None,
@@ -124,6 +149,7 @@ async def _plan(
         elif not found[0].get("is_supplier"):
             problems.append(f"company {found[0]['name']!r} (pk {found[0]['pk']}) is not marked as a supplier")
         else:
+            problems.extend(await _company_part_taken(api, "/api/company/part/", "supplier", found[0], "SKU", sku))
             planned_supplier = {"name": found[0]["name"], "pk": found[0]["pk"], "SKU": sku, "link": link or None}
 
     if problems:
