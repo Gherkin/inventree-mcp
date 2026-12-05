@@ -34,6 +34,7 @@ class FakeInvenTree:
         self.log: list[tuple[str, str]] = []
         self.next_pk = 500
         self.fail_delete = False
+        self.fail_post = False
 
     def writes(self):
         return [(m, p) for m, p in self.log if m in WRITES]
@@ -60,6 +61,8 @@ class FakeInvenTree:
             ]
             return httpx.Response(200, json=rows)
         if method == "POST" and path == "/api/attachment/":
+            if self.fail_post:
+                raise httpx.ReadTimeout("timed out", request=request)
             body = request.read()
             self.uploads.append(body)
             assert request.headers["content-type"].startswith("multipart/form-data")
@@ -113,11 +116,18 @@ def web(monkeypatch):
 
 
 def test_lcsc_page_with_a_pdf_link():
-    assert datasheet.lcsc_pdf_link(PAGE_C17902) == C17902_PDF
+    assert datasheet.lcsc_pdf_link(PAGE_C17902, "C17902") == C17902_PDF
 
 
 def test_lcsc_page_without_a_pdf_link():
-    assert datasheet.lcsc_pdf_link(PAGE_C93133) is None
+    assert datasheet.lcsc_pdf_link(PAGE_C93133, "C93133") is None
+
+
+def test_lcsc_link_for_another_product_is_ignored():
+    other = C17902_PDF.replace("C17902", "C17903")
+    page = f'<a href="{other}">related</a>' + PAGE_C17902
+    assert datasheet.lcsc_pdf_link(page, "C17902") == C17902_PDF
+    assert datasheet.lcsc_pdf_link(PAGE_C17902, "C1790") is None
 
 
 # sources
@@ -145,6 +155,12 @@ async def test_downloads_never_carry_the_token(inv, web):
 async def test_lcsc_without_pdf_is_a_clear_error(inv, web):
     with pytest.raises(ToolError, match="LCSC has no datasheet PDF for C93133.*local file path"):
         await server.attach_datasheet(part=PART_PK, source="C93133")
+    assert inv.writes() == []
+
+
+async def test_lcsc_page_that_fails_gives_the_fallback_hint(inv, web):
+    with pytest.raises(ToolError, match="C9999999 could not be fetched.*404.*local file path"):
+        await server.attach_datasheet(part=PART_PK, source="C9999999")
     assert inv.writes() == []
 
 
@@ -227,6 +243,15 @@ async def test_replace_uploads_first_then_deletes_the_old_one(inv, web):
     assert inv.writes() == [("POST", "/api/attachment/"), ("DELETE", f"/api/attachment/{old}/")]
     assert result["replaced"] == [old]
     assert list(inv.attachments) == [result["attachment"]]
+
+
+async def test_failed_upload_says_to_check_and_keeps_the_old_one(inv, web):
+    old = inv.add("datasheet")
+    inv.fail_post = True
+    with pytest.raises(ToolError, match=f"upload failed: timeout.*Check the attachments of part {PART_PK}"):
+        await server.attach_datasheet(part=PART_PK, source="C17902", replace=True)
+    assert inv.writes() == [("POST", "/api/attachment/")]
+    assert list(inv.attachments) == [old]
 
 
 async def test_replace_reports_an_old_one_it_could_not_delete(inv, web):

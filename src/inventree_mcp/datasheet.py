@@ -30,7 +30,8 @@ BROWSER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 F
 LCSC_SKU = re.compile(r"C\d+", re.IGNORECASE)
 LCSC_PAGE = "https://www.lcsc.com/datasheet/{sku}.pdf"
 # lcsc.com/datasheet/<SKU>.pdf is an HTML viewer; the real PDF link is in the page.
-LCSC_PDF_LINK = re.compile(r"https://datasheet\.lcsc\.com/datasheet/pdf/[0-9a-f]+\.pdf\?productCode=C\d+")
+LCSC_PDF_LINK = re.compile(r"https://datasheet\.lcsc\.com/datasheet/pdf/[0-9a-f]+\.pdf\?productCode=(C\d+)")
+LCSC_FALLBACK = "Ask the user to download the datasheet and give its local file path."
 
 
 def make_downloader(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
@@ -43,10 +44,15 @@ def make_downloader(transport: httpx.AsyncBaseTransport | None = None) -> httpx.
     )
 
 
-def lcsc_pdf_link(page: str) -> str | None:
-    """The real PDF link in an LCSC datasheet viewer page, or None if it has none."""
-    match = LCSC_PDF_LINK.search(page)
-    return match.group(0) if match else None
+def lcsc_pdf_link(page: str, sku: str) -> str | None:
+    """The PDF link for `sku` in an LCSC datasheet viewer page, or None if it has none.
+
+    Links to other products' datasheets on the same page are ignored.
+    """
+    for match in LCSC_PDF_LINK.finditer(page):
+        if match.group(1).upper() == sku.upper():
+            return match.group(0)
+    return None
 
 
 def check_pdf(data: bytes, origin: str) -> None:
@@ -79,16 +85,18 @@ async def _download(http: httpx.AsyncClient, url: str) -> tuple[bytes, str]:
 
 async def _from_lcsc(http: httpx.AsyncClient, sku: str) -> tuple[str, bytes, str]:
     page_url = LCSC_PAGE.format(sku=sku)
-    body, content_type = await _download(http, page_url)
+    try:
+        body, _ = await _download(http, page_url)
+    except ToolError as exc:
+        raise ToolError(f"LCSC datasheet page for {sku} could not be fetched ({exc}). {LCSC_FALLBACK}") from None
     if body.startswith(b"%PDF"):
         # In case LCSC serves the PDF directly again.
         check_pdf(body, page_url)
         return f"{sku}.pdf", body, page_url
-    link = lcsc_pdf_link(body.decode("utf-8", errors="replace"))
+    link = lcsc_pdf_link(body.decode("utf-8", errors="replace"), sku)
     if link is None:
         raise ToolError(
-            f"LCSC has no datasheet PDF for {sku} ({page_url} holds no PDF link). "
-            "Ask the user to download the datasheet and give its local file path."
+            f"LCSC has no datasheet PDF for {sku} ({page_url} holds no PDF link for {sku}). {LCSC_FALLBACK}"
         )
     data, _ = await _download(http, link)
     check_pdf(data, link)
@@ -170,13 +178,20 @@ async def attach_datasheet(
 
     filename, data, origin = await get_pdf(http, source)
 
-    created = await api(
-        "POST",
-        "/api/attachment/",
-        data={"model_type": ATTACHMENT_MODEL_TYPE, "model_id": str(part), "comment": DATASHEET_COMMENT},
-        files={"attachment": (filename, data, "application/pdf")},
-        timeout=UPLOAD_TIMEOUT_SECONDS,
-    )
+    try:
+        created = await api(
+            "POST",
+            "/api/attachment/",
+            data={"model_type": ATTACHMENT_MODEL_TYPE, "model_id": str(part), "comment": DATASHEET_COMMENT},
+            files={"attachment": (filename, data, "application/pdf")},
+            timeout=UPLOAD_TIMEOUT_SECONDS,
+        )
+    except ToolError as exc:
+        # A timeout or dropped connection can come after the server stored the file.
+        raise ToolError(
+            f"upload failed: {exc}. The file may still have been stored, and no old attachment was deleted. "
+            f"Check the attachments of part {part} before trying again."
+        ) from None
     if not isinstance(created, dict) or "pk" not in created:
         raise ToolError(
             f"POST /api/attachment/ went through, but the response has no attachment pk: {created!r}. "
