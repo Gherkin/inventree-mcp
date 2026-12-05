@@ -36,11 +36,12 @@ WRITES = {"POST", "PATCH", "PUT", "DELETE"}
 class FakeInvenTree:
     """Enough of the API for create_part. `bad_values` are parameter data that fail with 400."""
 
-    def __init__(self, parts=(), bad_values=(), undeletable=False, fail_paths=()):
+    def __init__(self, parts=(), bad_values=(), undeletable=False, fail_paths=(), empty_paths=()):
         self.parts = {p["pk"]: dict(p) for p in parts}
         self.companies = {c["pk"]: dict(c) for c in COMPANIES}
         self.bad_values = set(bad_values)
         self.fail_paths = set(fail_paths)
+        self.empty_paths = set(empty_paths)
         self.undeletable = undeletable
         self.log: list[tuple[str, str, dict | None]] = []
         self.next_pk = 100
@@ -74,6 +75,8 @@ class FakeInvenTree:
 
         if method == "POST" and path in self.fail_paths:
             return httpx.Response(400, json={"SKU": ["already exists"]})
+        if method == "POST" and path in self.empty_paths:
+            return httpx.Response(204)
         if method == "POST" and path == "/api/part/":
             pk = self._pk()
             self.parts[pk] = {"pk": pk, "active": True, **body}
@@ -188,6 +191,15 @@ async def test_manufacturer_without_mpn_is_an_error(fake):
         await server.create_part(**args(mpn=None))
 
 
+async def test_two_names_for_one_template_is_an_error(fake):
+    inv = fake()
+    with pytest.raises(ToolError, match="parameter 'resistance ' repeats template 'Resistance'"):
+        await server.create_part(
+            **args(parameters={"Resistance": "10kΩ", "resistance ": "10kΩ"}), dry_run=False
+        )
+    assert inv.writes() == []
+
+
 async def test_supplier_company_must_be_a_supplier(fake):
     fake()
     with pytest.raises(ToolError, match="'YAGEO' \\(pk 4\\) is not marked as a supplier"):
@@ -296,6 +308,15 @@ async def test_failed_rollback_is_reported(fake):
     assert "NOT rolled back: part 101 (RES-0082) could not be deleted" in message
     assert "delete it by hand" in message
     assert 101 in inv.parts
+
+
+async def test_rollback_after_unexpected_response(fake):
+    # An empty body where a pk is expected raises TypeError, not ToolError.
+    inv = fake(empty_paths={"/api/company/part/manufacturer/"})
+    with pytest.raises(TypeError):
+        await server.create_part(**args(), dry_run=False)
+    assert 101 not in inv.parts
+    assert not any(c["name"].startswith("UNI-ROYAL") for c in inv.companies.values())
 
 
 # MCP surface

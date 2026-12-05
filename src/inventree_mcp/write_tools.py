@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import anyio
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .read_tools import Api, _get_list
@@ -76,12 +77,17 @@ async def _plan(
     for t in await _get_list(api, "/api/parameter/template/"):
         templates.setdefault(_clean(t.get("name")).casefold(), t)
     planned_params = []
+    used_templates: set[int] = set()
     for param_name, value in parameters.items():
         template = templates.get(_clean(param_name).casefold())
         value = _clean(value)
         if template is None:
             problems.append(f"no parameter template named {param_name!r} (templates are never created)")
             continue
+        if template["pk"] in used_templates:
+            problems.append(f"parameter {param_name!r} repeats template {template['name']!r}")
+            continue
+        used_templates.add(template["pk"])
         if not value:
             problems.append(f"parameter {param_name!r} has an empty value")
             continue
@@ -247,6 +253,11 @@ async def create_part(
         if left:
             message += " NOT rolled back: " + "; ".join(left) + "."
         raise ToolError(message) from None
+    except BaseException:
+        # Cancellation or an unexpected response: still remove what this call made.
+        with anyio.CancelScope(shield=True):
+            await _rollback(api, part_pk, ipn_value, created_company)
+        raise
 
     return {
         "pk": part_pk,
