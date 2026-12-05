@@ -59,6 +59,10 @@ The server reads the config on the first tool call, not at start-up. A wrong con
 | Tool | What it does |
 |---|---|
 | `health` | `GET /api/`. Returns `version`, `api_version` and `instance`. |
+| `list_categories` | The part category tree: `pk`, `pathstring`, `part_count`. |
+| `category_parameters(category)` | The category parameter templates of the category and its parents, plus the parameters existing parts in the category use, with up to 3 example values each. |
+| `list_locations` | Stock locations: `pk`, `pathstring`, `description`. |
+| `find_part(query)` | Duplicate check. Parts whose supplier SKU, MPN, IPN or a keyword (old IPNs live there) equals `query`, ignoring case. Each with its in-stock items. No fuzzy matches. |
 
 ## Development
 
@@ -67,3 +71,4 @@ uv run pytest
 ```
 
 Tests use a mocked HTTP layer (`httpx.MockTransport`). No live instance is needed.
+The read tools are tested against responses recorded from the live 1.7.5 instance, in `tests/fixtures/api/`. `index.json` there maps each request to its response file.

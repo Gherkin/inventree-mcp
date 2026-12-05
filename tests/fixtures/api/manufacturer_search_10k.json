@@ -1,0 +1,29 @@
+[
+ {
+  "pk": 38,
+  "part": 45,
+  "manufacturer": 2,
+  "description": "125mW Thick Film Resistors 150V ±100ppm/℃ ±1% -55℃~+155℃ 10kΩ 0805  Chip Resistor - Surface Mount ROHS",
+  "MPN": "0805W8F1002T5E",
+  "link": "https://datasheet.lcsc.com/lcsc/2206010216_UNI-ROYAL-Uniroyal-Elec-0805W8F1002T5E_C17414.pdf",
+  "barcode_hash": ""
+ },
+ {
+  "pk": 59,
+  "part": 66,
+  "manufacturer": 2,
+  "description": "250mW Thick Film Resistors 200V ±100ppm/℃ ±1% -55℃~+155℃ 10kΩ 1206  Chip Resistor - Surface Mount ROHS",
+  "MPN": "1206W4F1002T5E",
+  "link": "https://datasheet.lcsc.com/lcsc/2206010145_UNI-ROYAL-Uniroyal-Elec-1206W4F1002T5E_C17902.pdf",
+  "barcode_hash": ""
+ },
+ {
+  "pk": 68,
+  "part": 75,
+  "manufacturer": 4,
+  "description": "62.5mW Thick Film Resistors 50V ±100ppm/℃ ±1% -55℃~+155℃ 10kΩ 0402 Chip Resistor",
+  "MPN": "RC0402FR-0710KL",
+  "link": "https://datasheet.lcsc.com/lcsc/1809301715_YAGEO-RC0402FR-0710KL_C60490.pdf",
+  "barcode_hash": ""
+ }
+]
