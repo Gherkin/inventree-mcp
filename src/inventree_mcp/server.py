@@ -129,7 +129,7 @@ async def create_part(
 
     - category: pk from list_categories. Categories are never created.
     - ipn: from next_ipn; must be unused.
-    - parameters: template name -> value, e.g. {"Resistance": "10kΩ"}. Every name must be an
+    - parameters: template name -> value, e.g. {"Rated Power": "250mW"}. Every name must be an
       existing template (see category_parameters); templates are never created. InvenTree
       converts values of templates with units and rejects ones it cannot convert.
     - manufacturer + mpn: the company is found by exact name, or created as a manufacturer.
