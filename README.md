@@ -1,0 +1,69 @@
+# inventree-mcp
+
+MCP server for a personal [InvenTree](https://inventree.org) instance (tested against 1.7.5).
+The Claude Code skills `inventree-add` and `inventree-label` call it, so the agent never sees the API token.
+
+Transport: stdio. Built on the official MCP Python SDK.
+
+## Install
+
+Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+
+```sh
+git clone https://github.com/Gherkin/inventree-mcp.git ~/git/inventree-mcp
+uv sync --directory ~/git/inventree-mcp
+```
+
+Put the API token in a file only you can read:
+
+```sh
+mkdir -p ~/.config/inventree
+install -m 600 /dev/null ~/.config/inventree/token
+$EDITOR ~/.config/inventree/token
+```
+
+Register the server with Claude Code:
+
+```sh
+claude mcp add --scope user inventree \
+  -e INVENTREE_URL=http://inventree.example \
+  -- uv run --directory ~/git/inventree-mcp inventree-mcp
+```
+
+Check it:
+
+```sh
+claude mcp list            # inventree should show as connected
+```
+
+Then ask Claude to run the `health` tool. It returns the instance version.
+
+## Environment variables
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `INVENTREE_URL` | yes | Base URL of the instance, e.g. `http://inventree.example`. No `/api` suffix. |
+| `INVENTREE_TOKEN_FILE` | no | File that holds the API token. Default `~/.config/inventree/token`. |
+
+The server reads the config on the first tool call, not at start-up. A wrong config shows as a tool error, while `claude mcp list` still shows the server as connected.
+
+## Token handling
+
+- The file must hold only the token, which may use only `A-Z a-z 0-9 . _ ~ -`. Leading and trailing whitespace is ignored.
+- The token is only read from the file. It is never passed on the command line or in an environment variable.
+- It is sent only in the `Authorization: Token ...` header.
+- It never appears in tool output, error text or logs. Error text is scrubbed of the token as a second guard.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `health` | `GET /api/`. Returns `version`, `api_version` and `instance`. |
+
+## Development
+
+```sh
+uv run pytest
+```
+
+Tests use a mocked HTTP layer (`httpx.MockTransport`). No live instance is needed.

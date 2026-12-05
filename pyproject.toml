@@ -1,0 +1,24 @@
+[project]
+name = "inventree-mcp"
+version = "0.1.0"
+description = "MCP server for a personal InvenTree instance. Keeps the API token out of the agent's view."
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "mcp>=2.3.0",
+]
+
+[project.scripts]
+inventree-mcp = "inventree_mcp.server:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
