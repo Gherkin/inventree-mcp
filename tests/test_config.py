@@ -41,7 +41,7 @@ def test_missing_token_file(tmp_path):
         load_config({"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(tmp_path / "nope")})
 
 
-@pytest.mark.parametrize("bad", ["abc123\n# prod token", "abc 123", "abc\t123", "abcé123", "﻿abc123"])
+@pytest.mark.parametrize("bad", ["abc123\n# prod token", "abc 123", "abc\t123", "abcé123", "abc﻿123"])
 def test_token_with_bad_characters_is_rejected_without_echo(tmp_path, bad):
     token_file = tmp_path / "token"
     token_file.write_text(bad, encoding="utf-8")
@@ -63,6 +63,25 @@ def test_invalid_url_is_config_error(tmp_path):
     token_file.write_text("abc123")
     with pytest.raises(ConfigError, match="not a valid URL"):
         load_config({"INVENTREE_URL": "http://inv.test:80x", "INVENTREE_TOKEN_FILE": str(token_file)})
+
+
+def test_token_file_with_bom_is_accepted(tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("﻿abc123\n", encoding="utf-8")
+    cfg = load_config({"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(token_file)})
+    assert cfg.token == "abc123"
+
+
+@pytest.mark.parametrize(
+    "url", ["http://admin:hunter2@inv.test/api", "ftp://admin:hunter2@inv.test", "http://admin:hunter2@inv.test:80x"]
+)
+def test_url_password_not_in_error(tmp_path, url):
+    token_file = tmp_path / "token"
+    token_file.write_text("abc123")
+    with pytest.raises(ConfigError) as exc:
+        load_config({"INVENTREE_URL": url, "INVENTREE_TOKEN_FILE": str(token_file)})
+    assert "hunter2" not in str(exc.value)
+    assert "inv.test" in str(exc.value)
 
 
 def test_empty_token_file(tmp_path):

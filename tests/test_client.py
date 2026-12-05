@@ -1,7 +1,8 @@
 import httpx
 import pytest
 
-from inventree_mcp.client import MAX_ERROR_BODY, InvenTreeError
+from inventree_mcp.client import MAX_ERROR_BODY, InvenTreeClient, InvenTreeError
+from inventree_mcp.config import Config
 
 from .conftest import TOKEN
 
@@ -86,6 +87,34 @@ async def test_redirect_is_an_error(make_client):
     client = make_client(lambda request: httpx.Response(301, headers={"Location": "https://inventree.test/api/"}))
     with pytest.raises(InvenTreeError, match="^301 redirect to https://inventree.test/api/ "):
         await client.get("/api/")
+
+
+async def test_3xx_without_location_keeps_body(make_client):
+    client = make_client(lambda request: httpx.Response(300, json={"detail": "choose"}))
+    with pytest.raises(InvenTreeError, match='^300 {"detail": "choose"}$'):
+        await client.get("/api/")
+
+
+async def test_long_location_is_truncated(make_client):
+    long = "https://inventree.test/login?next=" + "x" * (2 * MAX_ERROR_BODY)
+    client = make_client(lambda request: httpx.Response(302, headers={"Location": long}))
+    with pytest.raises(InvenTreeError) as exc:
+        await client.get("/api/")
+    assert len(str(exc.value)) < MAX_ERROR_BODY + 100
+
+
+async def test_json_escaped_token_is_redacted():
+    token = 'ab"c\\d'
+
+    def handler(request):
+        return httpx.Response(401, json={"detail": f"bad token {token}"})
+
+    config = Config(url="http://inventree.test", token=token)
+    client = InvenTreeClient(config, transport=httpx.MockTransport(handler))
+    with pytest.raises(InvenTreeError) as exc:
+        await client.get("/api/")
+    assert "ab" not in str(exc.value)
+    assert "<redacted>" in str(exc.value)
 
 
 async def test_non_json_success(make_client):

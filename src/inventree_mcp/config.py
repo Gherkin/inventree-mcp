@@ -17,6 +17,8 @@ import httpx
 DEFAULT_TOKEN_FILE = "~/.config/inventree/token"
 # Printable ASCII without space: always safe in an HTTP header value.
 _TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
+# The user:password@ part of a URL: before the first '/', '?' or '#' after the scheme.
+_USERINFO = re.compile(r"^([^:/]*://)[^/?#]*@")
 
 
 class ConfigError(Exception):
@@ -36,20 +38,22 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     url = env.get("INVENTREE_URL", "").strip().rstrip("/")
     if not url:
         raise ConfigError("INVENTREE_URL is not set")
+    shown = _hide_userinfo(url)
     if not url.startswith(("http://", "https://")):
-        raise ConfigError(f"INVENTREE_URL must start with http:// or https://, got {url!r}")
+        raise ConfigError(f"INVENTREE_URL must start with http:// or https://, got {shown!r}")
     try:
         parsed = httpx.URL(url)
     except httpx.InvalidURL as exc:
-        raise ConfigError(f"INVENTREE_URL is not a valid URL ({exc}): {url!r}") from None
+        raise ConfigError(f"INVENTREE_URL is not a valid URL ({exc}): {shown!r}") from None
     if not parsed.host:
-        raise ConfigError(f"INVENTREE_URL has no host: {url!r}")
+        raise ConfigError(f"INVENTREE_URL has no host: {shown!r}")
     if parsed.path.rstrip("/").endswith("/api"):
-        raise ConfigError(f"INVENTREE_URL must not end in /api (give the base URL): {url!r}")
+        raise ConfigError(f"INVENTREE_URL must not end in /api (give the base URL): {shown!r}")
 
     token_path = Path(env.get("INVENTREE_TOKEN_FILE") or DEFAULT_TOKEN_FILE).expanduser()
     try:
-        token = token_path.read_text(encoding="utf-8").strip()
+        # utf-8-sig drops a leading BOM, which some editors write.
+        token = token_path.read_text(encoding="utf-8-sig").strip()
     except FileNotFoundError:
         raise ConfigError(f"token file not found: {token_path}") from None
     except OSError as exc:
@@ -64,3 +68,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         )
 
     return Config(url=url, token=token)
+
+
+def _hide_userinfo(url: str) -> str:
+    """The URL for an error message, with any user:password@ part hidden."""
+    return _USERINFO.sub(r"\1<redacted>@", url)

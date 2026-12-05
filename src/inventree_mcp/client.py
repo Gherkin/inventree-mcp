@@ -65,13 +65,20 @@ class InvenTreeClient:
 
     def _redact(self, text: str) -> str:
         # Defence in depth: nothing above should hold the token, but make sure.
-        return text.replace(self._config.token, "<redacted>")
+        # Also catch the JSON-escaped form: _format_error re-encodes JSON bodies,
+        # which escapes '"' and '\' in a token.
+        token = self._config.token
+        escaped = json.dumps(token, ensure_ascii=False)[1:-1]
+        return text.replace(token, "<redacted>").replace(escaped, "<redacted>")
 
 
 def _format_error(response: httpx.Response, redact: Callable[[str], str]) -> str:
-    if response.is_redirect:
-        location = redact(response.headers.get("Location", "?"))
-        return f"{response.status_code} redirect to {location} (check INVENTREE_URL)"
+    if response.has_redirect_location:
+        location = redact(response.headers["Location"])[:MAX_ERROR_BODY]
+        return (
+            f"{response.status_code} redirect to {location}"
+            " (check INVENTREE_URL and the request path)"
+        )
     try:
         body = json.dumps(response.json(), ensure_ascii=False, separators=(", ", ": "))
     except ValueError:
