@@ -30,6 +30,15 @@ def test_loads_url_and_token(tmp_path):
     cfg = load_config({"INVENTREE_URL": "http://inv.test/", "INVENTREE_TOKEN_FILE": str(token_file)})
     assert cfg.url == "http://inv.test"
     assert cfg.token == "abc123"
+    assert cfg.label_machine is None
+
+
+def test_label_machine(tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("abc123")
+    env = {"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(token_file)}
+    assert load_config({**env, "INVENTREE_LABEL_MACHINE": " d676deb0 "}).label_machine == "d676deb0"
+    assert load_config({**env, "INVENTREE_LABEL_MACHINE": ""}).label_machine is None
 
 
 def test_token_with_unreserved_punctuation_is_accepted(tmp_path):

@@ -44,6 +44,7 @@ Then ask Claude to run the `health` tool. It returns the instance version.
 |---|---|---|
 | `INVENTREE_URL` | yes | Base URL of the instance, e.g. `http://inventree.example`. No `/api` suffix. |
 | `INVENTREE_TOKEN_FILE` | no | File that holds the API token. Default `~/.config/inventree/token`. |
+| `INVENTREE_LABEL_MACHINE` | for `print_label` | Id (a UUID) of the label printer machine, from `GET /api/machine/`. If it is not set, `print_label` fails and lists the machines. Add it with `-e INVENTREE_LABEL_MACHINE=<id>` in `claude mcp add`. |
 
 The server reads the config on the first tool call, not at start-up. A wrong config shows as a tool error, while `claude mcp list` still shows the server as connected.
 
@@ -67,6 +68,25 @@ The server reads the config on the first tool call, not at start-up. A wrong con
 | `create_part(...)` | Creates a component (`component`, `purchaseable`), its parameters, a manufacturer part and a supplier part. **`dry_run` defaults to true**: it checks the category, the IPN, every template name and the companies, and returns the plan without writing. Never creates categories, templates or suppliers; a missing manufacturer company is created. If a step fails after the part exists, the part is deactivated and deleted again (with a manufacturer company this call made), and the error says what was removed. Returns `pk`, `IPN` and the web URL. |
 | `add_stock(part, location, quantity, mode, stock_item)` | Writes at once, no dry run. `mode="new"` creates a stock item (`POST /api/stock/`). `mode="add"` adds to the existing item `stock_item` (`POST /api/stock/add/`); that item must be stock of `part` in `location`. The mode is the user's choice, not the tool's. Returns the stock item `pk`, its location path and its new quantity. |
 | `attach_datasheet(part, source, replace)` | Writes at once, no dry run. Uploads a PDF as a part attachment with the comment `datasheet`, which the label QR code links to. `source` is an LCSC SKU (the real PDF link is read from `lcsc.com/datasheet/<SKU>.pdf`), an http(s) URL or an absolute local file path. The file must start with `%PDF` and be at most 100 MB. If the part already has a `datasheet` attachment, it skips unless `replace=true`; then the new file is uploaded first and the old one deleted. Downloads use a separate HTTP client that never carries the token. |
+| `list_label_templates(model_type)` | Enabled label templates for `stockitem`, `stocklocation`, `part`, ...: `pk`, `name`, `description`, `width` (mm). |
+| `preview_label(template, items)` | Renders labels without printing: `POST /api/label/print/` with plugin `inventreelabel`, polls `/api/data-output/<pk>/` until complete, downloads the PDF and rasterises it with `pdftocairo -png -r 300`. Returns the PDF path and per page the PNG path, its pixel size and every barcode `zbarimg` decodes. Files go to a new `/tmp/inventree-label-*` directory. |
+| `print_label(template, items, copies)` | Prints at once, no dry run: the same call with plugin `inventreelabelmachine`, the machine from `INVENTREE_LABEL_MACHINE` and `driver_options.copies`. Polls until complete; a job error is a tool error. Also returns the machine's `status` and `machine_errors`. |
+
+The label tools need `pdftocairo` (poppler) and `zbarimg` (zbar) on `PATH`.
+
+## Label templates
+
+Template sources live on the instance only, not in this repo. To change one, or add a new one, write the HTML locally and upload it:
+
+```sh
+# replace the source of template 17
+uv run --directory ~/git/inventree-mcp inventree-label-upload location_62.html --pk 17
+# create a new template
+uv run --directory ~/git/inventree-mcp inventree-label-upload new.html \
+  --name "My label" --model-type stocklocation --width 55.15 --height 58.928
+```
+
+It uses the same `INVENTREE_URL` and token file as the server, so `INVENTREE_URL` must be set in the shell. Then check the result with `preview_label`.
 
 ## Development
 

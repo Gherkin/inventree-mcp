@@ -10,6 +10,7 @@ dependencies = [
 
 [project.scripts]
 inventree-mcp = "inventree_mcp.server:main"
+inventree-label-upload = "inventree_mcp.upload_template:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

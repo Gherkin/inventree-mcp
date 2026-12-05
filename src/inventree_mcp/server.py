@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import httpx
 
-from . import datasheet, ipn, read_tools, write_tools
+from . import datasheet, ipn, labels, read_tools, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -211,6 +211,52 @@ async def attach_datasheet(part: int, source: str, replace: bool = False) -> dic
     client = get_client()
     return await datasheet.attach_datasheet(
         api, get_downloader(), client.base_url, part=part, source=source, replace=replace
+    )
+
+
+async def download(path: str) -> bytes:
+    """Download a file from the instance; turn failures into a ToolError."""
+    try:
+        return await get_client().download(path)
+    except InvenTreeError as exc:
+        raise ToolError(str(exc)) from None
+
+
+@mcp.tool()
+async def list_label_templates(model_type: str) -> list[dict[str, Any]]:
+    """Enabled label templates for one kind of object: pk, name, description, width (mm).
+
+    model_type: "stockitem", "stocklocation", "part", ... The 62 mm tape templates are
+    "Magazine set 62mm" and "Magazine side 62mm" (stockitem) and "Location 62x10"
+    (stocklocation). Width is the label's length along the tape.
+    """
+    return await labels.list_label_templates(api, model_type)
+
+
+@mcp.tool()
+async def preview_label(template: int, items: list[int]) -> dict[str, Any]:
+    """Render labels to PNG without printing. Nothing is written to the inventory.
+
+    - template: pk from list_label_templates.
+    - items: pks of objects of the template's model_type (stock items, locations, ...).
+    Returns the PDF path and, per page (one label each), the PNG path, its size in
+    pixels at 300 dpi and every barcode decoded from it (type, data), e.g. a location
+    QR reads "INV-SL<pk>". Look at the PNG and check the codes before printing.
+    """
+    return await labels.preview_label(api, download, template=template, items=items)
+
+
+@mcp.tool()
+async def print_label(template: int, items: list[int], copies: int = 1) -> dict[str, Any]:
+    """Print labels on the label printer (INVENTREE_LABEL_MACHINE). Prints at once; no dry run.
+
+    Use preview_label first and show the user the result. Same arguments as
+    preview_label, plus copies per label. Waits until the job is complete; a job error
+    is a tool error. Also returns the printer's status and machine_errors: if those are
+    not empty, ask the user whether the label came out.
+    """
+    return await labels.print_label(
+        api, get_client().label_machine, template=template, items=items, copies=copies
     )
 
 

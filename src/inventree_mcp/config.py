@@ -2,6 +2,7 @@
 
 INVENTREE_URL         base URL of the instance, e.g. http://inventree.example
 INVENTREE_TOKEN_FILE  file that holds the API token (default ~/.config/inventree/token)
+INVENTREE_LABEL_MACHINE  optional: id of the label printer machine for print_label
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ class Config:
     url: str
     # repr=False keeps the token out of any repr, traceback or log line.
     token: str = field(repr=False)
+    label_machine: str | None = None
 
     def __post_init__(self) -> None:
         # Redaction depends on this rule; load_config gives the friendly message,
@@ -77,4 +79,5 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
             " the file must hold only the token"
         )
 
-    return Config(url=url, token=token)
+    label_machine = env.get("INVENTREE_LABEL_MACHINE", "").strip() or None
+    return Config(url=url, token=token, label_machine=label_machine)

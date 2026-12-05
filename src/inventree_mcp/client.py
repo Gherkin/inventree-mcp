@@ -36,14 +36,15 @@ class InvenTreeClient:
         """INVENTREE_URL without a trailing slash; never holds the token."""
         return self._config.url
 
+    @property
+    def label_machine(self) -> str | None:
+        """INVENTREE_LABEL_MACHINE, or None if it is not set."""
+        return self._config.label_machine
+
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def request(self, method: str, path: str, **kwargs: Any) -> Any:
-        """Send a request and return the decoded JSON body (None for an empty body).
-
-        Raises InvenTreeError with a readable message on any failure.
-        """
+    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
             response = await self._http.request(method, path, **kwargs)
         except httpx.TimeoutException:
@@ -52,9 +53,28 @@ class InvenTreeClient:
             raise InvenTreeError(
                 self._redact(f"cannot reach {self._config.url}: {type(exc).__name__}: {exc}")
             ) from None
-
         if not response.is_success:
             raise InvenTreeError(_format_error(response, self._redact))
+        return response
+
+    async def download(self, path: str) -> bytes:
+        """GET a file from the instance (e.g. a /media/... output) and return its bytes.
+
+        Only paths on the instance: an absolute URL to another host is refused,
+        so the token is never sent anywhere else.
+        """
+        url = httpx.URL(path)
+        if url.is_absolute_url and url.host != httpx.URL(self._config.url).host:
+            raise InvenTreeError(self._redact(f"refusing to download from another host: {path}"))
+        response = await self._send("GET", path)
+        return response.content
+
+    async def request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """Send a request and return the decoded JSON body (None for an empty body).
+
+        Raises InvenTreeError with a readable message on any failure.
+        """
+        response = await self._send(method, path, **kwargs)
 
         if not response.content:
             return None
