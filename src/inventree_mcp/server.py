@@ -100,7 +100,7 @@ async def next_ipn(category: int) -> dict[str, Any]:
     `category` is a category pk from list_categories. The prefix comes from the
     category's top-level category; the number is the highest IPN number across
     all parts + 1, zero-padded to 4 digits. The number is NOT reserved:
-    create_part checks again that the IPN is unused just before it writes.
+    check with find_part that the IPN is still unused just before writing.
     A top-level category with no prefix is an error naming the category: ask the
     user which prefix to use. Never invent one.
     """

@@ -109,6 +109,17 @@ def test_prefix_table_matches_issue():
     }
 
 
+@pytest.mark.parametrize("text", ['[prefixes]\nModules = "MOD2"', '[prefixes]\nModules = ""', "x = 1"])
+def test_prefix_table_rejects_bad_prefixes(text):
+    with pytest.raises(ToolError, match="letter-only"):
+        ipn.parse_prefixes(text)
+
+
+def test_prefix_table_syntax_error_names_file():
+    with pytest.raises(ToolError, match=ipn.PREFIX_FILE):
+        ipn.parse_prefixes("[prefixes]\nModules = MOD")
+
+
 async def test_through_mcp_call(parts_api):
     parts_api(["CAP-0079"])
     result = await server.mcp.call_tool("next_ipn", {"category": RESISTORS_SMD})

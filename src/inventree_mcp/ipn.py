@@ -19,16 +19,25 @@ PREFIX_FILE = "ipn_prefixes.toml"
 DIGITS = 4
 # Only the number counts: an existing part may carry the "wrong" prefix
 # (one Integrated Circuits part has CON-), and that must not matter.
-IPN_FORMAT = re.compile(r"[A-Za-z]+-(\d+)")
+PREFIX_FORMAT = re.compile(r"[A-Za-z]+")
+IPN_FORMAT = re.compile(rf"{PREFIX_FORMAT.pattern}-(\d+)")
 
 
 def load_prefixes() -> dict[str, str]:
-    text = resources.files(__package__).joinpath(PREFIX_FILE).read_text(encoding="utf-8")
-    table = tomllib.loads(text).get("prefixes")
+    return parse_prefixes(resources.files(__package__).joinpath(PREFIX_FILE).read_text(encoding="utf-8"))
+
+
+def parse_prefixes(text: str) -> dict[str, str]:
+    try:
+        table = tomllib.loads(text).get("prefixes")
+    except tomllib.TOMLDecodeError as e:
+        raise ToolError(f"{PREFIX_FILE}: {e}") from e
+    # A prefix IPN_FORMAT cannot match would make IPNs the counter never sees.
     if not isinstance(table, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) and v for k, v in table.items()
+        isinstance(k, str) and isinstance(v, str) and PREFIX_FORMAT.fullmatch(v)
+        for k, v in table.items()
     ):
-        raise ToolError(f"{PREFIX_FILE}: [prefixes] must map category names to non-empty strings")
+        raise ToolError(f"{PREFIX_FILE}: [prefixes] must map category names to letter-only prefixes")
     return table
 
 
