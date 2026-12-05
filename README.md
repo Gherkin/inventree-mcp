@@ -89,6 +89,31 @@ uv run --directory ~/git/inventree-mcp inventree-label-upload new.html \
 
 It uses the same `INVENTREE_URL` and token file as the server, so `INVENTREE_URL` must be set in the shell. Then check the result with `preview_label`.
 
+## Bulk label printing
+
+`inventree-label-bulk` prints stock labels one scan after another, so a barcode scanner is enough:
+
+```sh
+uv run --directory ~/git/inventree-mcp inventree-label-bulk            # asks for the label type
+uv run --directory ~/git/inventree-mcp inventree-label-bulk --mode magazine
+```
+
+Label types: `ziploc` prints `Magazine side 62mm`; `magazine` prints `Magazine set 62mm` and `Magazine side 62mm`. It prints at once, with no preview.
+
+A scan can be an IPN (`PWR-0082`), an old IPN (`CAP-000052-00`), a supplier SKU or MPN, an InvenTree stock item code (`INV-SI79`, or the old `{"stockitem": 60}`), or an LCSC bag QR code (found by `pc`, then by `pm`). Unknown codes and parts without stock are reported, with a terminal bell, and it asks for the next scan. A part with several stock items prints the one in `Ziplocs` or `SMD magazines` (by label type); if that does not settle it, it asks for a number. Ctrl-D or Ctrl-C quits.
+
+It needs `INVENTREE_URL` and `INVENTREE_LABEL_MACHINE` in the shell, and the same token file as the server.
+
+## Moving stock by scanner
+
+`inventree-stock-move` moves stock items, one scan pair at a time:
+
+```sh
+uv run --directory ~/git/inventree-mcp inventree-stock-move
+```
+
+Scan a part (any code `inventree-label-bulk` takes), then a location (`INV-SL4`, or the old `{"stocklocation": 4}`). The whole stock item moves there at once (`POST /api/stock/transfer/`), with no confirmation. A part with several stock items asks for a number. A scan at the location prompt that is not a location code, an unknown or structural location, or the location the item is already in cancels the move, and it asks for the next part. Ctrl-D or Ctrl-C quits. It needs `INVENTREE_URL` in the shell and the same token file as the server.
+
 ## Development
 
 ```sh
