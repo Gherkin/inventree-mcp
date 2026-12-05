@@ -8,13 +8,24 @@ from typing import Any, Literal
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import ipn, read_tools, write_tools
+import httpx
+
+from . import datasheet, ipn, read_tools, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
 mcp = MCPServer("inventree")
 
 _client: InvenTreeClient | None = None
+_downloader: httpx.AsyncClient | None = None
+
+
+def get_downloader() -> httpx.AsyncClient:
+    """The HTTP client for datasheet downloads. Separate from the InvenTree client: no token."""
+    global _downloader
+    if _downloader is None:
+        _downloader = datasheet.make_downloader()
+    return _downloader
 
 
 def get_client() -> InvenTreeClient:
@@ -177,6 +188,29 @@ async def add_stock(
     """
     return await write_tools.add_stock(
         api, part=part, location=location, quantity=quantity, mode=mode, stock_item=stock_item
+    )
+
+
+@mcp.tool()
+async def attach_datasheet(part: int, source: str, replace: bool = False) -> dict[str, Any]:
+    """Attach a datasheet PDF to a part, with the comment "datasheet". Writes at once; no dry run.
+
+    The label QR code opens the part's attachment whose comment is exactly "datasheet".
+    - part: part pk (from find_part or create_part).
+    - source: one of
+      - an LCSC SKU, e.g. "C17902": the PDF link is read from LCSC's datasheet page;
+      - an http(s) URL to a PDF;
+      - an absolute local file path to a PDF (when the automatic way fails, the user
+        downloads it by hand).
+    - replace: if the part already has a "datasheet" attachment and replace is false,
+      nothing is downloaded or written and the result says skipped. With replace=true
+      the new file is uploaded first, then the old one is deleted.
+    The file must start with %PDF and be at most 100 MB.
+    If LCSC has no PDF for the SKU, the error says so: ask the user for a file or URL.
+    """
+    client = get_client()
+    return await datasheet.attach_datasheet(
+        api, get_downloader(), client.base_url, part=part, source=source, replace=replace
     )
 
 
