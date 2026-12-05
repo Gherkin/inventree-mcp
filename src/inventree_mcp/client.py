@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import html
 import json
-import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -67,18 +65,9 @@ class InvenTreeClient:
 
     def _redact(self, text: str) -> str:
         # Defence in depth: nothing above should hold the token, but make sure.
-        # Also catch the escaped forms the token can take in error text: JSON
-        # (re-encoded bodies), HTML (text bodies) and percent-encoding (Location).
-        token = self._config.token
-        forms = {
-            token,
-            json.dumps(token, ensure_ascii=False)[1:-1],
-            html.escape(token),
-            urllib.parse.quote(token, safe=""),
-        }
-        for form in forms:
-            text = text.replace(form, "<redacted>")
-        return text
+        # load_config allows only characters that no escaping changes, so the raw
+        # form is the only one to look for.
+        return text.replace(self._config.token, "<redacted>")
 
 
 def _format_error(response: httpx.Response, redact: Callable[[str], str]) -> str:

@@ -2,7 +2,6 @@ import httpx
 import pytest
 
 from inventree_mcp.client import MAX_ERROR_BODY, InvenTreeClient, InvenTreeError
-from inventree_mcp.config import Config
 
 from .conftest import TOKEN
 
@@ -102,36 +101,6 @@ async def test_long_location_is_truncated(make_client):
         await client.get("/api/")
     assert len(str(exc.value)) < MAX_ERROR_BODY + 100
     assert " ..." in str(exc.value)
-
-
-@pytest.mark.parametrize(
-    "response",
-    [
-        httpx.Response(401, text="<p>bad ab&quot;c&amp;d</p>"),
-        httpx.Response(302, headers={"Location": "https://inventree.test/login?next=ab%22c%26d"}),
-    ],
-)
-async def test_html_and_percent_escaped_token_is_redacted(response):
-    config = Config(url="http://inventree.test", token='ab"c&d')
-    client = InvenTreeClient(config, transport=httpx.MockTransport(lambda request: response))
-    with pytest.raises(InvenTreeError) as exc:
-        await client.get("/api/")
-    assert "ab" not in str(exc.value)
-    assert "<redacted>" in str(exc.value)
-
-
-async def test_json_escaped_token_is_redacted():
-    token = 'ab"c\\d'
-
-    def handler(request):
-        return httpx.Response(401, json={"detail": f"bad token {token}"})
-
-    config = Config(url="http://inventree.test", token=token)
-    client = InvenTreeClient(config, transport=httpx.MockTransport(handler))
-    with pytest.raises(InvenTreeError) as exc:
-        await client.get("/api/")
-    assert "ab" not in str(exc.value)
-    assert "<redacted>" in str(exc.value)
 
 
 async def test_non_json_success(make_client):

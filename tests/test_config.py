@@ -11,6 +11,13 @@ def test_loads_url_and_token(tmp_path):
     assert cfg.token == "abc123"
 
 
+def test_token_with_unreserved_punctuation_is_accepted(tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text("inv-abc.123_x~y\n")
+    cfg = load_config({"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(token_file)})
+    assert cfg.token == "inv-abc.123_x~y"
+
+
 def test_repr_hides_token(tmp_path):
     token_file = tmp_path / "token"
     token_file.write_text("abc123")
@@ -41,11 +48,14 @@ def test_missing_token_file(tmp_path):
         load_config({"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(tmp_path / "nope")})
 
 
-@pytest.mark.parametrize("bad", ["abc123\n# prod token", "abc 123", "abc\t123", "abcé123", "abc﻿123"])
+@pytest.mark.parametrize(
+    "bad",
+    ["abc123\n# prod token", "abc 123", "abc\t123", "abcé123", "abc﻿123", 'abc"123', "abc&123", "abc%123", "abc\\123"],
+)
 def test_token_with_bad_characters_is_rejected_without_echo(tmp_path, bad):
     token_file = tmp_path / "token"
     token_file.write_text(bad, encoding="utf-8")
-    with pytest.raises(ConfigError, match="whitespace, control or non-ASCII") as exc:
+    with pytest.raises(ConfigError, match="characters other than") as exc:
         load_config({"INVENTREE_URL": "http://inv.test", "INVENTREE_TOKEN_FILE": str(token_file)})
     assert "abc" not in str(exc.value)
 

@@ -15,8 +15,9 @@ from pathlib import Path
 import httpx
 
 DEFAULT_TOKEN_FILE = "~/.config/inventree/token"
-# Printable ASCII without space: always safe in an HTTP header value.
-_TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
+# URL-unreserved characters (RFC 3986): safe in a header, and unchanged by JSON,
+# HTML or percent escaping, so error text can only hold the token in its raw form.
+_TOKEN_CHARS = re.compile(r"[A-Za-z0-9._~-]+")
 
 
 class ConfigError(Exception):
@@ -66,7 +67,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     # The token goes into an HTTP header. Never echo it: the message must not hold it.
     if not _TOKEN_CHARS.fullmatch(token):
         raise ConfigError(
-            f"token in {token_path} holds whitespace, control or non-ASCII characters;"
+            f"token in {token_path} holds characters other than A-Z a-z 0-9 . _ ~ -;"
             " the file must hold only the token"
         )
 
