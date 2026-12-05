@@ -42,6 +42,23 @@ async def list_categories(api: Api) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: row["pathstring"].casefold())
 
 
+async def list_suppliers(api: Api) -> list[dict[str, Any]]:
+    companies = await _get_list(api, "/api/company/", is_supplier="true")
+    rows = [
+        {
+            "pk": c["pk"],
+            "name": c.get("name"),
+            "website": c.get("website") or "",
+            "currency": c.get("currency"),
+            "active": c.get("active"),
+            "is_manufacturer": c.get("is_manufacturer"),
+            "parts_supplied": c.get("parts_supplied"),
+        }
+        for c in companies
+    ]
+    return sorted(rows, key=lambda row: (row["name"] or "").casefold())
+
+
 async def list_locations(api: Api) -> list[dict[str, Any]]:
     locations = await _get_list(api, "/api/stock/location/")
     rows = [

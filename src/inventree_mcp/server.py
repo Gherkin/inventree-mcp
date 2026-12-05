@@ -145,7 +145,8 @@ async def create_part(
       converts values of templates with units and rejects ones it cannot convert.
     - manufacturer + mpn: the company is found by exact name, or created as a manufacturer.
       The MPN must not already be on a part under that manufacturer.
-    - supplier + sku (+ link): the supplier company must exist, e.g. "LCSC Electronics".
+    - supplier + sku (+ link): the supplier company must exist, e.g. "LCSC Electronics"
+      (list_suppliers; create a missing one with create_supplier).
       The SKU must not already be on a part under that supplier.
     If a step fails after the part was created, the part (and a manufacturer company this
     call created) is deleted again, and the error says what was removed.
@@ -198,6 +199,95 @@ async def update_part(
         description=description,
         keywords=keywords,
         ipn=ipn,
+        dry_run=dry_run,
+    )
+
+
+@mcp.tool()
+async def list_suppliers() -> list[dict[str, Any]]:
+    """Supplier companies: pk, name, website, currency, active, is_manufacturer, parts_supplied."""
+    return await read_tools.list_suppliers(api)
+
+
+@mcp.tool()
+async def create_supplier(
+    name: str,
+    description: str = "",
+    website: str = "",
+    email: str = "",
+    phone: str = "",
+    contact: str = "",
+    currency: str | None = None,
+    is_manufacturer: bool = False,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Create a supplier company, e.g. "Mouser Electronics", so create_part can use it.
+
+    dry_run defaults to TRUE: it checks the values and returns the plan without writing.
+    Show the plan to the user, then call again with dry_run=false.
+    - name: must not be used by another company (case ignored). If a manufacturer company
+      already has the name, the error says to mark it a supplier with update_supplier.
+    - website: starts with http:// or https://.
+    - currency: a 3-letter code the server allows (e.g. EUR, USD); left out, the server default.
+    - is_manufacturer: true if the company also makes parts.
+    Returns pk, the web URL and the stored values.
+    """
+    return await write_tools.create_supplier(
+        api,
+        get_client().base_url,
+        name=name,
+        description=description,
+        website=website,
+        email=email,
+        phone=phone,
+        contact=contact,
+        currency=currency,
+        is_manufacturer=is_manufacturer,
+        dry_run=dry_run,
+    )
+
+
+@mcp.tool()
+async def update_supplier(
+    company: int,
+    name: str | None = None,
+    description: str | None = None,
+    website: str | None = None,
+    email: str | None = None,
+    phone: str | None = None,
+    contact: str | None = None,
+    currency: str | None = None,
+    is_supplier: bool | None = None,
+    is_manufacturer: bool | None = None,
+    active: bool | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Change a supplier company: name, description, website, email, phone, contact, currency, flags.
+
+    dry_run defaults to TRUE: it returns the current values and the changes (from, to)
+    without writing. Show the changes to the user, then call again with dry_run=false.
+    Call with only `company` to read the current values.
+    - company: company pk (from list_suppliers). A company that is not a supplier (e.g. a
+      manufacturer) is refused unless is_supplier=true, which makes it one.
+    - Leave a field out (null) to keep it. An empty string clears a text field; name and
+      currency cannot be empty. A new name must not be used by another company.
+    - is_supplier=false is refused while the company has supplier parts; use active=false.
+    Returns pk, the web URL, the current values (after the write) and the changes.
+    """
+    return await write_tools.update_supplier(
+        api,
+        get_client().base_url,
+        company=company,
+        name=name,
+        description=description,
+        website=website,
+        email=email,
+        phone=phone,
+        contact=contact,
+        currency=currency,
+        is_supplier=is_supplier,
+        is_manufacturer=is_manufacturer,
+        active=active,
         dry_run=dry_run,
     )
 

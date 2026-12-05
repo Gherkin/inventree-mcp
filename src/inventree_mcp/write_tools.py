@@ -6,6 +6,8 @@ manufacturer company it made). Never creates categories or parameter templates.
 
 update_part changes the name, description, keywords or IPN of an existing part.
 
+create_supplier adds a supplier company; update_supplier changes one.
+
 add_stock puts a quantity of a part into a stock location.
 """
 
@@ -145,7 +147,7 @@ async def _plan(
     if supplier and sku:
         found = await _find_company(api, supplier)
         if not found:
-            problems.append(f"no company named {supplier!r}; suppliers are not created here")
+            problems.append(f"no company named {supplier!r}; create it first with create_supplier")
         elif len(found) > 1:
             problems.append(f"{len(found)} companies are named {supplier!r}; resolve that in InvenTree first")
         elif not found[0].get("is_supplier"):
@@ -414,6 +416,206 @@ async def update_part(
         raise ToolError(
             f"part {part} was updated, but these fields read back different from what was sent: "
             + "; ".join(f"{f}: sent {changes[f]['to']!r}, now {after[f]!r}" for f in not_applied)
+        )
+    result.update(dry_run=False, changes=changes, current=after)
+    return result
+
+
+# The company fields create_supplier and update_supplier may set, with their
+# max_length from OPTIONS /api/company/ on 1.7.5.
+SUPPLIER_TEXT_FIELDS = {"name": 100, "description": 500, "website": 2000, "email": 254, "phone": 50, "contact": 100}
+SUPPLIER_FLAGS = ("is_supplier", "is_manufacturer", "active")
+
+
+async def _currencies(api: Api) -> tuple[list[str], str | None]:
+    """The currency codes a company may have, and the default, from OPTIONS /api/company/."""
+    info = await api("OPTIONS", "/api/company/")
+    field = ((info or {}).get("actions") or {}).get("POST", {}).get("currency") or {}
+    return [c["value"] for c in field.get("choices") or []], field.get("default")
+
+
+def _supplier_problems(values: dict[str, Any], currencies: list[str] | None) -> list[str]:
+    """Checks that need no other company: lengths, website, email, currency."""
+    problems = []
+    for f, max_length in SUPPLIER_TEXT_FIELDS.items():
+        v = values.get(f)
+        if v and len(v) > max_length:
+            problems.append(f"{f} is {len(v)} characters; the most is {max_length}")
+    website = values.get("website")
+    if website and not website.startswith(("http://", "https://")):
+        problems.append(f"website {website!r} must start with http:// or https://")
+    email = values.get("email")
+    if email and ("@" not in email or " " in email):
+        problems.append(f"email {email!r} is not an email address")
+    currency = values.get("currency")
+    if currency and currencies is not None and currency not in currencies:
+        problems.append(f"currency {currency!r} is not one of {', '.join(currencies)}")
+    return problems
+
+
+async def _name_taken(api: Api, name: str, own_pk: int | None) -> list[str]:
+    return [
+        f"company {c['pk']} is already named {c['name']!r}"
+        + ("" if c.get("is_supplier") else f"; it is not a supplier: use update_supplier(company={c['pk']}, is_supplier=true)")
+        for c in await _find_company(api, name)
+        if c["pk"] != own_pk
+    ]
+
+
+def _supplier_fields(company: dict[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = {f: company.get(f) or "" for f in SUPPLIER_TEXT_FIELDS}
+    fields["currency"] = company.get("currency") or ""
+    fields.update({f: bool(company.get(f)) for f in SUPPLIER_FLAGS})
+    return fields
+
+
+async def _company(api: Api, pk: int) -> dict[str, Any]:
+    company = await api("GET", f"/api/company/{pk}/")
+    if not isinstance(company, dict) or "pk" not in company:
+        raise ToolError(f"unexpected response for company {pk}")
+    return company
+
+
+async def create_supplier(
+    api: Api,
+    base_url: str,
+    *,
+    name: str,
+    description: str = "",
+    website: str = "",
+    email: str = "",
+    phone: str = "",
+    contact: str = "",
+    currency: str | None = None,
+    is_manufacturer: bool = False,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "name": _clean(name),
+        "description": _clean(description),
+        "website": _clean(website),
+        "email": _clean(email),
+        "phone": _clean(phone),
+        "contact": _clean(contact),
+        "is_supplier": True,
+        "is_manufacturer": is_manufacturer,
+    }
+    currencies, default_currency = await _currencies(api)
+    body["currency"] = _clean(currency).upper() or default_currency
+
+    problems = _supplier_problems(body, currencies)
+    if not body["name"]:
+        problems.append("name is empty")
+    else:
+        problems.extend(await _name_taken(api, body["name"], None))
+    if problems:
+        raise ToolError("cannot create supplier: " + "; ".join(problems))
+    body = {k: v for k, v in body.items() if v is not None}
+
+    if dry_run:
+        return {"dry_run": True, "plan": body, "note": "Nothing was written."}
+
+    try:
+        created = await api("POST", "/api/company/", json=body)
+    except ToolError as exc:
+        # A timeout can come after InvenTree saved the company.
+        try:
+            found = await _find_company(api, body["name"])
+        except ToolError:
+            found = []
+        if found:
+            pks = ", ".join(str(c["pk"]) for c in found)
+            raise ToolError(
+                f"POST /api/company/ failed: {exc}. A company named {body['name']!r} exists anyway: pk {pks}."
+            ) from None
+        raise ToolError(f"POST /api/company/ failed: {exc}. Check with list_suppliers before trying again.") from None
+    if not isinstance(created, dict) or "pk" not in created:
+        raise ToolError(
+            f"POST /api/company/ went through, but the response has no pk: {created!r}. "
+            "The supplier was probably created; check with list_suppliers before trying again."
+        )
+    pk = created["pk"]
+    return {"dry_run": False, "pk": pk, "url": f"{base_url}/web/company/{pk}/", "current": _supplier_fields(created)}
+
+
+async def update_supplier(
+    api: Api,
+    base_url: str,
+    *,
+    company: int,
+    name: str | None = None,
+    description: str | None = None,
+    website: str | None = None,
+    email: str | None = None,
+    phone: str | None = None,
+    contact: str | None = None,
+    currency: str | None = None,
+    is_supplier: bool | None = None,
+    is_manufacturer: bool | None = None,
+    active: bool | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    current_company = await _company(api, company)
+    current = _supplier_fields(current_company)
+    wanted: dict[str, Any] = {
+        "name": name, "description": description, "website": website,
+        "email": email, "phone": phone, "contact": contact,
+    }
+    wanted = {f: _clean(v) for f, v in wanted.items() if v is not None}
+    if currency is not None:
+        wanted["currency"] = _clean(currency).upper()
+    wanted.update({
+        f: v for f, v in {"is_supplier": is_supplier, "is_manufacturer": is_manufacturer, "active": active}.items()
+        if v is not None
+    })
+    changes = {f: {"from": current[f], "to": v} for f, v in wanted.items() if v != current[f]}
+    new = {f: c["to"] for f, c in changes.items()}
+
+    problems: list[str] = []
+    if not current["is_supplier"] and not new.get("is_supplier"):
+        problems.append(
+            f"company {company} ({current['name']}) is not a supplier; pass is_supplier=true to make it one"
+        )
+    currencies = (await _currencies(api))[0] if "currency" in new else None
+    problems.extend(_supplier_problems(new, currencies))
+    if "name" in new:
+        if not new["name"]:
+            problems.append("name cannot be empty")
+        else:
+            problems.extend(await _name_taken(api, new["name"], company))
+    if "currency" in new and not new["currency"]:
+        problems.append("currency cannot be empty")
+    supplied = current_company.get("parts_supplied") or 0
+    if new.get("is_supplier") is False and supplied:
+        problems.append(
+            f"company {company} has {supplied} supplier parts; it stays a supplier (set active=false to retire it)"
+        )
+    if problems:
+        raise ToolError(f"cannot update supplier {company}: " + "; ".join(problems))
+
+    result: dict[str, Any] = {"pk": company, "url": f"{base_url}/web/company/{company}/", "current": current}
+    if dry_run:
+        result.update(
+            dry_run=True,
+            changes=changes,
+            note="Nothing was written." if changes else "Nothing to change; these are the current values.",
+        )
+        return result
+    if not changes:
+        raise ToolError(f"nothing to change on supplier {company}: every given field already has that value")
+
+    await api("PATCH", f"/api/company/{company}/", json=new)
+    try:
+        after = _supplier_fields(await _company(api, company))
+    except ToolError as exc:
+        raise ToolError(
+            f"supplier {company} was updated, but reading it back failed: {exc}. Do not repeat the write."
+        ) from None
+    not_applied = [f for f, v in new.items() if after[f] != v]
+    if not_applied:
+        raise ToolError(
+            f"supplier {company} was updated, but these fields read back different from what was sent: "
+            + "; ".join(f"{f}: sent {new[f]!r}, now {after[f]!r}" for f in not_applied)
         )
     result.update(dry_run=False, changes=changes, current=after)
     return result
