@@ -185,16 +185,23 @@ async def update_part(
     description: str | None = None,
     keywords: str | None = None,
     ipn: str | None = None,
+    parameters: dict[str, str | None] | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Change the name, description, keywords or IPN of an existing part.
+    """Change the name, description, keywords, IPN or parameters of an existing part.
 
     dry_run defaults to TRUE: it returns the current values and the changes (from, to)
     without writing. Show the changes to the user, then call again with dry_run=false.
-    Call with only `part` to read the current values.
+    Call with only `part` to read the current values, parameters included.
     - part: part pk (from find_part).
     - Leave a field out (null) to keep it. An empty string clears description or
       keywords; name and IPN cannot be empty. A new IPN must not be used by another part.
+    - parameters: template name -> value, e.g. {"Rated Power": "250mW"}. A parameter the
+      part has is changed, a missing one is added; an empty string or null removes it.
+      Parameters not named are kept. Every name must be an existing template (see
+      category_parameters); templates are never created. InvenTree converts values of
+      templates with units and rejects ones it cannot convert.
+    There is no transaction: if a write fails, the error lists what was already written.
     Labels print the description: after shortening it, check with preview_label.
     Returns pk, the web URL, the current values (after the write) and the changes.
     """
@@ -206,6 +213,7 @@ async def update_part(
         description=description,
         keywords=keywords,
         ipn=ipn,
+        parameters=parameters,
         dry_run=dry_run,
     )
 

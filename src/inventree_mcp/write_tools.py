@@ -4,7 +4,8 @@ create_part adds a new component. The API has no transaction across calls, so a
 failure after the part exists removes what this call created (the part, and a
 manufacturer company it made). Never creates categories or parameter templates.
 
-update_part changes the name, description, keywords or IPN of an existing part.
+update_part changes the name, description, keywords, IPN or parameters of an
+existing part. It sets, adds and removes parameters, but never creates templates.
 
 create_supplier adds a supplier company; update_supplier changes one.
 
@@ -98,6 +99,14 @@ async def _company_part_taken(
     ]
 
 
+async def _templates(api: Api) -> dict[str, dict[str, Any]]:
+    """Parameter templates by name, case and outer whitespace ignored."""
+    templates: dict[str, dict[str, Any]] = {}
+    for t in await _get_list(api, "/api/parameter/template/"):
+        templates.setdefault(_clean(t.get("name")).casefold(), t)
+    return templates
+
+
 async def _plan(
     api: Api,
     *,
@@ -143,9 +152,7 @@ async def _plan(
         for p in taken:
             problems.append(f"IPN {ipn} is already used by part {p['pk']} ({p.get('name')}); use next_ipn")
 
-    templates: dict[str, dict[str, Any]] = {}
-    for t in await _get_list(api, "/api/parameter/template/"):
-        templates.setdefault(_clean(t.get("name")).casefold(), t)
+    templates = await _templates(api)
     planned_params = []
     used_templates: set[int] = set()
     for param_name, value in parameters.items():
@@ -423,6 +430,64 @@ def _part_fields(part: dict[str, Any]) -> dict[str, str]:
     return {f: part.get(f) or "" for f in PART_FIELDS}
 
 
+async def _part_parameters(api: Api, pk: int) -> dict[int, dict[str, Any]]:
+    """The parameters of a part, by template pk (a part has at most one per template)."""
+    rows = await _get_list(api, "/api/parameter/", model_type=PART_MODEL_TYPE, model_id=pk)
+    return {r["template"]: r for r in rows if r.get("model_id") == pk}
+
+
+def _parameter_values(params: dict[int, dict[str, Any]]) -> dict[str, str]:
+    values = {
+        (r.get("template_detail") or {}).get("name") or f"template {t}": r.get("data") or ""
+        for t, r in params.items()
+    }
+    return dict(sorted(values.items(), key=lambda kv: kv[0].casefold()))
+
+
+async def _plan_parameters(
+    api: Api, params: dict[int, dict[str, Any]], wanted: dict[str, str | None], problems: list[str]
+) -> list[dict[str, Any]]:
+    """The parameter writes update_part must make: set, add or remove. Adds to `problems`."""
+    templates = await _templates(api)
+    ops: list[dict[str, Any]] = []
+    used: set[int] = set()
+    for param_name, value in wanted.items():
+        template = templates.get(_clean(param_name).casefold())
+        if template is None:
+            problems.append(f"no parameter template named {param_name!r} (templates are never created)")
+            continue
+        if template["pk"] in used:
+            problems.append(f"parameter {param_name!r} repeats template {template['name']!r}")
+            continue
+        used.add(template["pk"])
+        new = _clean(value)
+        existing = params.get(template["pk"])
+        old = (existing.get("data") or "") if existing else None
+        if not new:
+            if existing:
+                ops.append({"action": "remove", "template": template["name"], "pk": existing["pk"],
+                            "from": old, "to": None})
+        elif existing is None:
+            ops.append({"action": "add", "template": template["name"], "template_pk": template["pk"],
+                        "from": None, "to": new})
+        elif new != old:
+            ops.append({"action": "set", "template": template["name"], "pk": existing["pk"],
+                        "from": old, "to": new})
+    return ops
+
+
+async def _write_parameter(api: Api, part: int, op: dict[str, Any]) -> None:
+    if op["action"] == "set":
+        await api("PATCH", f"/api/parameter/{op['pk']}/", json={"data": op["to"]})
+    elif op["action"] == "add":
+        await api(
+            "POST", "/api/parameter/",
+            json={"model_type": PART_MODEL_TYPE, "model_id": part, "template": op["template_pk"], "data": op["to"]},
+        )
+    else:
+        await api("DELETE", f"/api/parameter/{op['pk']}/")
+
+
 async def update_part(
     api: Api,
     base_url: str,
@@ -432,22 +497,30 @@ async def update_part(
     description: str | None = None,
     keywords: str | None = None,
     ipn: str | None = None,
+    parameters: dict[str, str | None] | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
     current_part = await _part(api, part)
-    current = _part_fields(current_part)
+    current: dict[str, Any] = _part_fields(current_part)
+    params = await _part_parameters(api, part)
+    current["parameters"] = _parameter_values(params)
     wanted = {"name": name, "description": description, "keywords": keywords, "IPN": ipn}
-    changes = {
+    changes: dict[str, Any] = {
         f: {"from": current[f], "to": _clean(v)}
         for f, v in wanted.items()
         if v is not None and _clean(v) != current[f]
     }
+    field_changes = {f: c["to"] for f, c in changes.items()}
 
     problems: list[str] = []
-    if "name" in changes and not changes["name"]["to"]:
+    param_ops = await _plan_parameters(api, params, parameters, problems) if parameters else []
+    if param_ops:
+        changes["parameters"] = {op["template"]: {"from": op["from"], "to": op["to"]} for op in param_ops}
+
+    if "name" in field_changes and not field_changes["name"]:
         problems.append("name cannot be empty")
-    if "IPN" in changes:
-        new_ipn = changes["IPN"]["to"]
+    if "IPN" in field_changes:
+        new_ipn = field_changes["IPN"]
         if not new_ipn:
             problems.append("IPN cannot be empty")
         else:
@@ -460,25 +533,45 @@ async def update_part(
 
     result: dict[str, Any] = {"pk": part, "url": f"{base_url}/web/part/{part}/", "current": current}
     if dry_run:
-        result.update(
-            dry_run=True,
-            changes=changes,
-            note="Nothing was written." if changes else "Nothing to change; these are the current values.",
-        )
+        note = "Nothing was written." if changes else "Nothing to change; these are the current values."
+        if param_ops:
+            note += " Units of parameter values are checked by InvenTree only on write."
+        result.update(dry_run=True, changes=changes, note=note)
         return result
     if not changes:
         raise ToolError(f"nothing to change on part {part}: every given field already has that value")
 
-    await api("PATCH", f"/api/part/{part}/", json={f: c["to"] for f, c in changes.items()})
+    # No transaction across calls: on a failure, say what was already written.
+    done: list[str] = []
+    step = ""
     try:
-        after = _part_fields(await _part(api, part))
+        if field_changes:
+            step = "fields " + ", ".join(field_changes)
+            await api("PATCH", f"/api/part/{part}/", json=field_changes)
+            done.append(step)
+        for op in param_ops:
+            step = f"{op['action']} parameter {op['template']!r}" + (f" = {op['to']!r}" if op["to"] else "")
+            await _write_parameter(api, part, op)
+            done.append(step)
+    except ToolError as exc:
+        raise ToolError(
+            f"part {part}: {step} failed: {exc}. Already written: {'; '.join(done) or 'nothing'}. "
+            "Nothing was undone; call again (dry run first) to see the current values."
+        ) from None
+
+    try:
+        after: dict[str, Any] = _part_fields(await _part(api, part))
+        after["parameters"] = _parameter_values(await _part_parameters(api, part))
     except ToolError as exc:
         raise ToolError(f"part {part} was updated, but reading it back failed: {exc}. Do not repeat the write.") from None
-    not_applied = [f for f, c in changes.items() if after[f] != c["to"]]
+    not_applied = [f"{f}: sent {v!r}, now {after[f]!r}" for f, v in field_changes.items() if after[f] != v]
+    for op in param_ops:
+        now = after["parameters"].get(op["template"])
+        if now != op["to"]:
+            not_applied.append(f"parameter {op['template']!r}: sent {op['to']!r}, now {now!r}")
     if not_applied:
         raise ToolError(
-            f"part {part} was updated, but these fields read back different from what was sent: "
-            + "; ".join(f"{f}: sent {changes[f]['to']!r}, now {after[f]!r}" for f in not_applied)
+            f"part {part} was updated, but these read back different from what was sent: " + "; ".join(not_applied)
         )
     result.update(dry_run=False, changes=changes, current=after)
     return result
