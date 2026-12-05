@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -47,8 +48,8 @@ class InvenTreeClient:
                 self._redact(f"cannot reach {self._config.url}: {type(exc).__name__}: {exc}")
             ) from None
 
-        if response.is_error:
-            raise InvenTreeError(self._redact(_format_error(response)))
+        if not response.is_success:
+            raise InvenTreeError(_format_error(response, self._redact))
 
         if not response.content:
             return None
@@ -67,11 +68,16 @@ class InvenTreeClient:
         return text.replace(self._config.token, "<redacted>")
 
 
-def _format_error(response: httpx.Response) -> str:
+def _format_error(response: httpx.Response, redact: Callable[[str], str]) -> str:
+    if response.is_redirect:
+        location = redact(response.headers.get("Location", "?"))
+        return f"{response.status_code} redirect to {location} (check INVENTREE_URL)"
     try:
         body = json.dumps(response.json(), ensure_ascii=False, separators=(", ", ": "))
     except ValueError:
         body = response.text.strip() or response.reason_phrase
+    # Redact before truncating: a cut-off token would no longer match.
+    body = redact(body)
     if len(body) > MAX_ERROR_BODY:
         body = body[:MAX_ERROR_BODY] + " ..."
     return f"{response.status_code} {body}"

@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from inventree_mcp.client import InvenTreeError
+from inventree_mcp.client import MAX_ERROR_BODY, InvenTreeError
 
 from .conftest import TOKEN
 
@@ -69,6 +69,23 @@ async def test_token_never_in_error_text(make_client):
         await client.get("/api/")
     assert TOKEN not in str(exc.value)
     assert "<redacted>" in str(exc.value)
+
+
+async def test_token_redacted_before_truncation(make_client):
+    # The token straddles the MAX_ERROR_BODY cut: its first 10 chars fall inside it.
+    def handler(request):
+        return httpx.Response(500, text="x" * (MAX_ERROR_BODY - 10) + TOKEN)
+
+    client = make_client(handler)
+    with pytest.raises(InvenTreeError) as exc:
+        await client.get("/api/")
+    assert TOKEN[:10] not in str(exc.value)
+
+
+async def test_redirect_is_an_error(make_client):
+    client = make_client(lambda request: httpx.Response(301, headers={"Location": "https://inventree.test/api/"}))
+    with pytest.raises(InvenTreeError, match="^301 redirect to https://inventree.test/api/ "):
+        await client.get("/api/")
 
 
 async def test_non_json_success(make_client):

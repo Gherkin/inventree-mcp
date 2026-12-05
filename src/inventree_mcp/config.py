@@ -7,11 +7,16 @@ INVENTREE_TOKEN_FILE  file that holds the API token (default ~/.config/inventree
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import httpx
+
 DEFAULT_TOKEN_FILE = "~/.config/inventree/token"
+# Printable ASCII without space: always safe in an HTTP header value.
+_TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
 
 
 class ConfigError(Exception):
@@ -33,6 +38,14 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         raise ConfigError("INVENTREE_URL is not set")
     if not url.startswith(("http://", "https://")):
         raise ConfigError(f"INVENTREE_URL must start with http:// or https://, got {url!r}")
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL as exc:
+        raise ConfigError(f"INVENTREE_URL is not a valid URL ({exc}): {url!r}") from None
+    if not parsed.host:
+        raise ConfigError(f"INVENTREE_URL has no host: {url!r}")
+    if parsed.path.rstrip("/").endswith("/api"):
+        raise ConfigError(f"INVENTREE_URL must not end in /api (give the base URL): {url!r}")
 
     token_path = Path(env.get("INVENTREE_TOKEN_FILE") or DEFAULT_TOKEN_FILE).expanduser()
     try:
@@ -43,5 +56,11 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         raise ConfigError(f"cannot read token file {token_path}: {exc.strerror}") from None
     if not token:
         raise ConfigError(f"token file is empty: {token_path}")
+    # The token goes into an HTTP header. Never echo it: the message must not hold it.
+    if not _TOKEN_CHARS.fullmatch(token):
+        raise ConfigError(
+            f"token in {token_path} holds whitespace, control or non-ASCII characters;"
+            " the file must hold only the token"
+        )
 
     return Config(url=url, token=token)
