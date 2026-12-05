@@ -9,6 +9,7 @@ add_stock puts a quantity of a part into a stock location.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import anyio
@@ -304,7 +305,7 @@ async def add_stock(
 ) -> dict[str, Any]:
     if mode not in STOCK_MODES:
         raise ToolError(f"mode must be 'new' or 'add', not {mode!r}")
-    if quantity <= 0:
+    if not math.isfinite(quantity) or quantity <= 0:
         raise ToolError(f"quantity must be more than 0, not {quantity}")
 
     if mode == "new":
@@ -315,8 +316,14 @@ async def add_stock(
         if isinstance(created, list) and len(created) == 1:
             created = created[0]
         if not isinstance(created, dict) or "pk" not in created:
-            raise ToolError("unexpected response from POST /api/stock/: no stock item pk")
-        return _stock_result(await _stock_item(api, created["pk"]), mode)
+            raise ToolError(
+                f"POST /api/stock/ went through, but the response has no stock item pk: {created!r}. "
+                f"Stock was probably created; check part {part} in location {location} before trying again."
+            )
+        return _stock_result(
+            await _read_after_write(api, created["pk"], f"stock item {created['pk']} was created with {quantity}"),
+            mode,
+        )
 
     if stock_item is None:
         raise ToolError("mode='add' needs stock_item: the pk of the stock item to add to (find_part lists them)")
@@ -324,12 +331,27 @@ async def add_stock(
     problems = []
     if item.get("part") != part:
         problems.append(f"it is stock of part {item.get('part')}, not part {part}")
-    if item.get("location") != location:
+    if item.get("location") is None:
+        problems.append(f"it has no location, not location {location}")
+    elif item.get("location") != location:
         path = (item.get("location_detail") or {}).get("pathstring")
         problems.append(f"it is in location {item.get('location')} ({path}), not location {location}")
+    if item.get("serial"):
+        # InvenTree's add_stock does nothing for a serialized item, but the endpoint still answers 201.
+        problems.append(f"it is serialized (serial {item.get('serial')}); use mode='new'")
     if problems:
         raise ToolError(f"cannot add to stock item {stock_item}: " + "; ".join(problems))
 
     await api("POST", "/api/stock/add/", json={"items": [{"pk": stock_item, "quantity": quantity}]})
     # The add endpoint does not return the item, so read it again for the new quantity.
-    return _stock_result(await _stock_item(api, stock_item), mode)
+    return _stock_result(
+        await _read_after_write(api, stock_item, f"{quantity} was added to stock item {stock_item}"), mode
+    )
+
+
+async def _read_after_write(api: Api, pk: int, done: str) -> dict[str, Any]:
+    """Read the item back after a write. A failure here must not look like a failed write."""
+    try:
+        return await _stock_item(api, pk)
+    except ToolError as exc:
+        raise ToolError(f"{done}, but reading it back failed: {exc}. Do not repeat the write.") from None

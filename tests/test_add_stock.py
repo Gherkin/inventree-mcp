@@ -128,10 +128,50 @@ async def test_add_to_a_missing_stock_item_is_an_error(fake):
     assert fake.writes() == []
 
 
+async def test_add_to_a_serialized_item_is_an_error(fake):
+    fake.items[60]["serial"] = "42"
+    with pytest.raises(ToolError, match="it is serialized \\(serial 42\\)"):
+        await server.add_stock(part=66, location=2, quantity=20, mode="add", stock_item=60)
+    assert fake.writes() == []
+
+
+async def test_add_to_an_item_without_location_is_an_error(fake):
+    fake.items[60]["location"] = None
+    fake.items[60]["location_detail"] = None
+    with pytest.raises(ToolError, match="it has no location, not location 2"):
+        await server.add_stock(part=66, location=2, quantity=20, mode="add", stock_item=60)
+    assert fake.writes() == []
+
+
+def _fail_reads_after_first_write(fake):
+    original = fake.__call__
+
+    def handler(request):
+        if request.method == "GET" and fake.writes():
+            return httpx.Response(500, json={"detail": "boom"})
+        return original(request)
+
+    return handler
+
+
+async def test_new_read_back_failure_says_the_stock_was_created(fake, install_client):
+    install_client(_fail_reads_after_first_write(fake))
+    with pytest.raises(ToolError, match="stock item 101 was created with 100.*Do not repeat the write"):
+        await server.add_stock(part=66, location=5, quantity=100, mode="new")
+    assert len(fake.writes()) == 1
+
+
+async def test_add_read_back_failure_says_the_stock_was_added(fake, install_client):
+    install_client(_fail_reads_after_first_write(fake))
+    with pytest.raises(ToolError, match="20 was added to stock item 60.*Do not repeat the write"):
+        await server.add_stock(part=66, location=2, quantity=20, mode="add", stock_item=60)
+    assert fake.items[60]["quantity"] == 50.0
+
+
 # both modes
 
 
-@pytest.mark.parametrize("quantity", [0, -5])
+@pytest.mark.parametrize("quantity", [0, -5, float("nan"), float("inf")])
 async def test_quantity_must_be_positive(fake, quantity):
     with pytest.raises(ToolError, match="quantity must be more than 0"):
         await server.add_stock(part=66, location=2, quantity=quantity, mode="new")
