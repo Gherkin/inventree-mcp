@@ -1,0 +1,330 @@
+"""create_part against an in-memory fake of the InvenTree API.
+
+The category tree is the recorded one; templates, companies and parts are synthetic,
+modelled on the live 1.7.5 instance (template names and units, "LCSC Electronics").
+"""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from inventree_mcp import server
+
+pytestmark = pytest.mark.anyio
+
+CATEGORIES = json.loads(
+    (Path(__file__).parent / "fixtures" / "api" / "categories.json").read_text(encoding="utf-8")
+)
+RESISTORS_SMD = 62  # Resistors/Surface Mount
+URL = "http://inventree.test"
+
+TEMPLATES = [
+    {"pk": 10, "name": "Resistance", "units": "ohm"},
+    {"pk": 11, "name": "Rated Power", "units": "W"},
+    {"pk": 12, "name": "Tolerance", "units": ""},
+]
+COMPANIES = [
+    {"pk": 3, "name": "LCSC Electronics", "is_manufacturer": False, "is_supplier": True},
+    {"pk": 4, "name": "YAGEO", "is_manufacturer": True, "is_supplier": False},
+]
+WRITES = {"POST", "PATCH", "PUT", "DELETE"}
+
+
+class FakeInvenTree:
+    """Enough of the API for create_part. `bad_values` are parameter data that fail with 400."""
+
+    def __init__(self, parts=(), bad_values=(), undeletable=False, fail_paths=(), empty_paths=()):
+        self.parts = {p["pk"]: dict(p) for p in parts}
+        self.companies = {c["pk"]: dict(c) for c in COMPANIES}
+        self.bad_values = set(bad_values)
+        self.fail_paths = set(fail_paths)
+        self.empty_paths = set(empty_paths)
+        self.undeletable = undeletable
+        self.log: list[tuple[str, str, dict | None]] = []
+        self.next_pk = 100
+
+    def _pk(self):
+        self.next_pk += 1
+        return self.next_pk
+
+    def writes(self):
+        return [(m, p) for m, p, _ in self.log if m in WRITES]
+
+    def body(self, method, path):
+        return next(b for m, p, b in self.log if m == method and p == path)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        method, path = request.method, request.url.path
+        body = json.loads(request.content) if request.content else None
+        self.log.append((method, path, body))
+        search = request.url.params.get("search", "")
+
+        if method == "GET" and path == "/api/part/category/":
+            return httpx.Response(200, json=CATEGORIES)
+        if method == "GET" and path == "/api/part/":
+            hits = [p for p in self.parts.values() if search.casefold() in (p.get("IPN") or "").casefold()]
+            return httpx.Response(200, json=hits)
+        if method == "GET" and path == "/api/parameter/template/":
+            return httpx.Response(200, json=TEMPLATES)
+        if method == "GET" and path == "/api/company/":
+            hits = [c for c in self.companies.values() if search.casefold() in c["name"].casefold()]
+            return httpx.Response(200, json=hits)
+
+        if method == "POST" and path in self.fail_paths:
+            return httpx.Response(400, json={"SKU": ["already exists"]})
+        if method == "POST" and path in self.empty_paths:
+            return httpx.Response(204)
+        if method == "POST" and path == "/api/part/":
+            pk = self._pk()
+            self.parts[pk] = {"pk": pk, "active": True, **body}
+            return httpx.Response(201, json=self.parts[pk])
+        if method == "POST" and path == "/api/parameter/":
+            if body["data"] in self.bad_values:
+                return httpx.Response(400, json={"data": ["Could not convert to a valid quantity"]})
+            return httpx.Response(201, json={"pk": self._pk(), **body})
+        if method == "POST" and path == "/api/company/":
+            pk = self._pk()
+            self.companies[pk] = {"pk": pk, **body}
+            return httpx.Response(201, json=self.companies[pk])
+        if method == "POST" and path in ("/api/company/part/manufacturer/", "/api/company/part/"):
+            return httpx.Response(201, json={"pk": self._pk(), **body})
+
+        if path.startswith("/api/part/") and method in ("PATCH", "DELETE"):
+            pk = int(path.split("/")[3])
+            if method == "PATCH":
+                self.parts[pk].update(body)
+                return httpx.Response(200, json=self.parts[pk])
+            if self.undeletable or self.parts[pk]["active"]:
+                return httpx.Response(400, json={"detail": "Cannot delete this part as it is still active"})
+            del self.parts[pk]
+            return httpx.Response(204)
+        if method == "DELETE" and path.startswith("/api/company/"):
+            del self.companies[int(path.split("/")[3])]
+            return httpx.Response(204)
+
+        pytest.fail(f"unexpected request {method} {request.url}")
+
+
+@pytest.fixture
+def fake(install_client):
+    def _install(**kwargs):
+        inv = FakeInvenTree(**kwargs)
+        install_client(inv)
+        return inv
+
+    return _install
+
+
+def args(**overrides):
+    base = {
+        "category": RESISTORS_SMD,
+        "name": "10k 1206",
+        "description": "10kΩ ±1% 250mW 1206 thick film resistor",
+        "ipn": "RES-0082",
+        "keywords": "10k 1206",
+        "parameters": {"Resistance": "10kΩ", "Rated Power": "250mW", "Tolerance": "±1%"},
+        "manufacturer": "UNI-ROYAL(Uniroyal Elec)",
+        "mpn": "1206W4F1002T5E",
+        "supplier": "LCSC Electronics",
+        "sku": "C17902",
+        "link": "https://www.lcsc.com/product-detail/C17902.html",
+    }
+    base.update(overrides)
+    return base
+
+
+# dry run
+
+
+async def test_dry_run_is_the_default_and_writes_nothing(fake):
+    inv = fake()
+    result = await server.create_part(**args())
+    assert result["dry_run"] is True
+    assert inv.writes() == []
+
+    plan = result["plan"]
+    assert plan["part"]["category_path"] == "Resistors/Surface Mount"
+    assert plan["part"]["IPN"] == "RES-0082"
+    assert [(p["template"], p["template_pk"], p["data"]) for p in plan["parameters"]] == [
+        ("Resistance", 10, "10kΩ"), ("Rated Power", 11, "250mW"), ("Tolerance", 12, "±1%"),
+    ]
+    # Not in COMPANIES: it will be created.
+    assert plan["manufacturer"] == {
+        "name": "UNI-ROYAL(Uniroyal Elec)", "pk": None, "create_company": True, "MPN": "1206W4F1002T5E",
+    }
+    assert plan["supplier"]["pk"] == 3
+
+
+async def test_dry_run_finds_existing_manufacturer_ignoring_case(fake):
+    fake()
+    plan = (await server.create_part(**args(manufacturer="yageo")))["plan"]
+    assert plan["manufacturer"]["pk"] == 4
+    assert plan["manufacturer"]["create_company"] is False
+
+
+async def test_dry_run_reports_every_problem_at_once(fake):
+    inv = fake(parts=[{"pk": 7, "IPN": "RES-0082", "name": "old 10k"}])
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(
+            **args(parameters={"Resistance": "10kΩ", "Colour": "blue"}, supplier="Mouser")
+        )
+    message = str(excinfo.value)
+    assert "IPN RES-0082 is already used by part 7" in message
+    assert "no parameter template named 'Colour'" in message
+    assert "no company named 'Mouser'" in message
+    assert inv.writes() == []
+
+
+async def test_unknown_category_is_not_created(fake):
+    inv = fake()
+    with pytest.raises(ToolError, match="no part category with pk 9999"):
+        await server.create_part(**args(category=9999), dry_run=False)
+    assert inv.writes() == []
+
+
+async def test_manufacturer_without_mpn_is_an_error(fake):
+    fake()
+    with pytest.raises(ToolError, match="manufacturer and mpn together"):
+        await server.create_part(**args(mpn=None))
+
+
+async def test_two_names_for_one_template_is_an_error(fake):
+    inv = fake()
+    with pytest.raises(ToolError, match="parameter 'resistance ' repeats template 'Resistance'"):
+        await server.create_part(
+            **args(parameters={"Resistance": "10kΩ", "resistance ": "10kΩ"}), dry_run=False
+        )
+    assert inv.writes() == []
+
+
+async def test_supplier_company_must_be_a_supplier(fake):
+    fake()
+    with pytest.raises(ToolError, match="'YAGEO' \\(pk 4\\) is not marked as a supplier"):
+        await server.create_part(**args(supplier="YAGEO"))
+
+
+# full create
+
+
+async def test_full_create(fake):
+    inv = fake()
+    result = await server.create_part(**args(), dry_run=False)
+
+    part_pk = result["pk"]
+    assert result["IPN"] == "RES-0082"
+    assert result["url"] == f"{URL}/web/part/{part_pk}/"
+    assert result["manufacturer_company_created"] is True
+
+    part_body = inv.body("POST", "/api/part/")
+    assert part_body["component"] is True and part_body["purchaseable"] is True
+    assert part_body["copy_category_parameters"] is False
+    assert part_body["category"] == RESISTORS_SMD and part_body["IPN"] == "RES-0082"
+
+    params = [b for m, p, b in inv.log if m == "POST" and p == "/api/parameter/"]
+    assert params[0] == {"model_type": "part.part", "model_id": part_pk, "template": 10, "data": "10kΩ"}
+    assert len(params) == 3
+
+    company = inv.body("POST", "/api/company/")
+    assert company["name"] == "UNI-ROYAL(Uniroyal Elec)" and company["is_manufacturer"] is True
+
+    new_company = next(pk for pk, c in inv.companies.items() if c["name"] == company["name"])
+    mp = inv.body("POST", "/api/company/part/manufacturer/")
+    assert mp == {"part": part_pk, "manufacturer": new_company, "MPN": "1206W4F1002T5E"}
+
+    sp = inv.body("POST", "/api/company/part/")
+    assert sp == {
+        "part": part_pk, "supplier": 3, "SKU": "C17902",
+        "manufacturer_part": result["manufacturer_part"], "link": args()["link"],
+    }
+    assert result["supplier_part"] is not None
+    # Nothing was rolled back.
+    assert not any(m == "DELETE" for m, _ in inv.writes())
+
+
+async def test_full_create_with_existing_manufacturer_creates_no_company(fake):
+    inv = fake()
+    result = await server.create_part(**args(manufacturer="YAGEO"), dry_run=False)
+    assert result["manufacturer_company_created"] is False
+    assert ("POST", "/api/company/") not in inv.writes()
+    assert inv.body("POST", "/api/company/part/manufacturer/")["manufacturer"] == 4
+
+
+async def test_part_only(fake):
+    inv = fake()
+    result = await server.create_part(
+        **args(parameters=None, manufacturer=None, mpn=None, supplier=None, sku=None, link=None),
+        dry_run=False,
+    )
+    assert inv.writes() == [("POST", "/api/part/")]
+    assert result["manufacturer_part"] is None and result["supplier_part"] is None
+
+
+# rollback
+
+
+async def test_rollback_after_failed_parameter(fake):
+    inv = fake(bad_values={"250mW"})
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(**args(manufacturer="YAGEO"), dry_run=False)
+    message = str(excinfo.value)
+
+    part_pk = 101
+    assert "parameter 'Rated Power' = '250mW' failed" in message
+    assert "Could not convert to a valid quantity" in message
+    assert f"Rolled back: part {part_pk} (RES-0082)" in message
+    assert "NOT rolled back" not in message
+
+    # Deactivate first, then delete; nothing after the failed parameter was sent.
+    assert inv.writes() == [
+        ("POST", "/api/part/"),
+        ("POST", "/api/parameter/"),
+        ("POST", "/api/parameter/"),
+        ("PATCH", f"/api/part/{part_pk}/"),
+        ("DELETE", f"/api/part/{part_pk}/"),
+    ]
+    assert inv.body("PATCH", f"/api/part/{part_pk}/") == {"active": False}
+    assert part_pk not in inv.parts
+
+
+async def test_rollback_removes_a_company_it_created(fake):
+    inv = fake(fail_paths={"/api/company/part/"})
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(**args(), dry_run=False)
+    message = str(excinfo.value)
+    assert "supplier part 'C17902' failed: 400" in message
+    assert "manufacturer company" in message
+    assert not any(c["name"].startswith("UNI-ROYAL") for c in inv.companies.values())
+
+
+async def test_failed_rollback_is_reported(fake):
+    inv = fake(bad_values={"10kΩ"}, undeletable=True)
+    with pytest.raises(ToolError) as excinfo:
+        await server.create_part(**args(manufacturer="YAGEO"), dry_run=False)
+    message = str(excinfo.value)
+    assert "Rolled back: nothing" in message
+    assert "NOT rolled back: part 101 (RES-0082) could not be deleted" in message
+    assert "delete it by hand" in message
+    assert 101 in inv.parts
+
+
+async def test_rollback_after_unexpected_response(fake):
+    # An empty body where a pk is expected raises TypeError, not ToolError.
+    inv = fake(empty_paths={"/api/company/part/manufacturer/"})
+    with pytest.raises(TypeError):
+        await server.create_part(**args(), dry_run=False)
+    assert 101 not in inv.parts
+    assert not any(c["name"].startswith("UNI-ROYAL") for c in inv.companies.values())
+
+
+# MCP surface
+
+
+async def test_through_mcp_call_defaults_to_dry_run(fake):
+    inv = fake()
+    result = await server.mcp.call_tool("create_part", args())
+    assert not result.is_error
+    assert result.structured_content["dry_run"] is True
+    assert inv.writes() == []
