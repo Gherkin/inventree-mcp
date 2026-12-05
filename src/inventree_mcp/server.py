@@ -83,8 +83,10 @@ async def list_locations() -> list[dict[str, Any]]:
 async def find_part(query: str) -> list[dict[str, Any]]:
     """Duplicate check: find parts whose supplier SKU, MPN, IPN or a keyword equals `query`.
 
-    The match is exact and ignores case; a keyword is one whitespace-separated word
-    of the part's keywords (old IPNs such as RES-000066-00 are kept there).
+    The match is exact and ignores case; a keyword is one word of the part's keywords,
+    split on whitespace, commas and semicolons (old IPNs such as RES-000066-00 are kept
+    there). Keywords also hold description words (e.g. 1206, 10kΩ), so a match on
+    "keywords" alone for a generic word is weak evidence of a duplicate.
     Returns each matching part (pk, IPN, name, matched_on) with its stock items
     (pk, location path, quantity). An empty list means no match. No fuzzy matches.
     """

@@ -193,6 +193,20 @@ async def test_find_part_by_old_ipn_in_keywords(recorded):
     assert [(r["pk"], r["matched_on"]) for r in result] == [(66, ["keywords"])]
 
 
+async def test_find_part_keyword_next_to_comma(recorded):
+    # Synthetic: comma-separated keywords on the recorded part 66.
+    part = dict(load("part_66.json"), keywords="RES-000066-00, 10k")
+    recorded(
+        {
+            "/api/company/part/?search=res-000066-00": [],
+            "/api/company/part/manufacturer/?search=res-000066-00": [],
+            "/api/part/?search=res-000066-00": [part],
+        }
+    )
+    result = await server.find_part("res-000066-00")
+    assert [(r["pk"], r["matched_on"]) for r in result] == [(66, ["keywords"])]
+
+
 async def test_find_part_no_match(recorded):
     recorded()
     assert await server.find_part("C99999999") == []

@@ -6,6 +6,7 @@ returns decoded JSON and raises ToolError on failure (server.api).
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -15,6 +16,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 Api = Callable[..., Awaitable[Any]]
 
 MAX_EXAMPLES = 3
+# Keywords are often comma-separated ("RES-000066-00, 10k"), not only spaced.
+KEYWORD_SEP = re.compile(r"[\s,;]+")
 
 
 def _results(body: Any) -> list[dict[str, Any]]:
@@ -152,7 +155,7 @@ async def find_part(api: Api, query: str) -> list[dict[str, Any]]:
     for p in parts:
         if (p.get("IPN") or "").casefold() == key:
             hit(p["pk"], "IPN")
-        if key in {word.casefold() for word in (p.get("keywords") or "").split()}:
+        if key in {word.casefold() for word in KEYWORD_SEP.split(p.get("keywords") or "")}:
             hit(p["pk"], "keywords")
 
     results = []
