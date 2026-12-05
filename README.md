@@ -49,6 +49,7 @@ The server reads the config on the first tool call, not at start-up. A wrong con
 
 ## Token handling
 
+- The file must hold only the token, which may use only `A-Z a-z 0-9 . _ ~ -`. Leading and trailing whitespace is ignored.
 - The token is only read from the file. It is never passed on the command line or in an environment variable.
 - It is sent only in the `Authorization: Token ...` header.
 - It never appears in tool output, error text or logs. Error text is scrubbed of the token as a second guard.

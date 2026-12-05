@@ -1,6 +1,27 @@
+import html
+import json
+import string
+import urllib.parse
+
 import pytest
 
-from inventree_mcp.config import ConfigError, load_config
+from inventree_mcp.config import _TOKEN_CHARS, Config, ConfigError, load_config
+
+
+def test_allowed_token_characters_survive_escaping():
+    # _redact only looks for the raw token. That is safe only while no escaping
+    # changes an allowed character.
+    allowed = "".join(c for c in string.printable if _TOKEN_CHARS.fullmatch(c))
+    assert json.dumps(allowed)[1:-1] == allowed
+    assert html.escape(allowed) == allowed
+    assert urllib.parse.quote(allowed, safe="") == allowed
+
+
+@pytest.mark.parametrize("bad", ["", 'abc"123', "abc 123"])
+def test_config_rejects_bad_token_directly(bad):
+    with pytest.raises(ConfigError, match="token must be") as exc:
+        Config(url="http://inv.test", token=bad)
+    assert "abc" not in str(exc.value)
 
 
 def test_loads_url_and_token(tmp_path):

@@ -30,6 +30,12 @@ class Config:
     # repr=False keeps the token out of any repr, traceback or log line.
     token: str = field(repr=False)
 
+    def __post_init__(self) -> None:
+        # Redaction depends on this rule; load_config gives the friendly message,
+        # this catches a Config built any other way. Never echo the token.
+        if not _TOKEN_CHARS.fullmatch(self.token):
+            raise ConfigError("token must be non-empty and hold only A-Z a-z 0-9 . _ ~ -")
+
 
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     env = os.environ if env is None else env

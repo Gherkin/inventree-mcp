@@ -65,7 +65,7 @@ class InvenTreeClient:
 
     def _redact(self, text: str) -> str:
         # Defence in depth: nothing above should hold the token, but make sure.
-        # load_config allows only characters that no escaping changes, so the raw
+        # Config allows only characters that no escaping changes, so the raw
         # form is the only one to look for.
         return text.replace(self._config.token, "<redacted>")
 
@@ -81,7 +81,6 @@ def _format_error(response: httpx.Response, redact: Callable[[str], str]) -> str
         body = json.dumps(response.json(), ensure_ascii=False, separators=(", ", ": "))
     except ValueError:
         body = response.text.strip() or response.reason_phrase
-    # Redact before truncating: a cut-off token would no longer match.
     # Redact before truncating: a cut-off token would no longer match.
     return f"{response.status_code} {_truncate(redact(body))}"
 
