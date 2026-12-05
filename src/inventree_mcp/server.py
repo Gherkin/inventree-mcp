@@ -132,6 +132,7 @@ async def create_part(
     sku: str | None = None,
     link: str | None = None,
     dry_run: bool = True,
+    existing_manufacturer: int | None = None,
 ) -> dict[str, Any]:
     """Create a component: the part, its parameters, a manufacturer part and a supplier part.
 
@@ -143,7 +144,12 @@ async def create_part(
     - parameters: template name -> value, e.g. {"Rated Power": "250mW"}. Every name must be an
       existing template (see category_parameters); templates are never created. InvenTree
       converts values of templates with units and rejects ones it cannot convert.
-    - manufacturer + mpn: the company is found by exact name, or created as a manufacturer.
+    - manufacturer + mpn: the company is found by exact name (case ignored), or created as a
+      manufacturer. Before a new company is created, the plan lists companies with similar
+      names in manufacturer.similar_companies and in warnings ("NXP" -> "NXP Semiconductors").
+      Show these to the user; if one is the same company, use existing_manufacturer.
+    - existing_manufacturer + mpn: in place of manufacturer, the pk of an existing
+      manufacturer company (from list_manufacturers or similar_companies).
       The MPN must not already be on a part under that manufacturer.
     - supplier + sku (+ link): the supplier company must exist, e.g. "LCSC Electronics"
       (list_suppliers; create a missing one with create_supplier).
@@ -163,6 +169,7 @@ async def create_part(
         keywords=keywords,
         parameters=parameters,
         manufacturer=manufacturer,
+        existing_manufacturer=existing_manufacturer,
         mpn=mpn,
         supplier=supplier,
         sku=sku,
@@ -207,6 +214,17 @@ async def update_part(
 async def list_suppliers() -> list[dict[str, Any]]:
     """Supplier companies: pk, name, website, currency, active, is_manufacturer, parts_supplied."""
     return await read_tools.list_suppliers(api)
+
+
+@mcp.tool()
+async def list_manufacturers(query: str | None = None) -> list[dict[str, Any]]:
+    """Manufacturer companies: pk, name, website, active, is_supplier, parts_manufactured.
+
+    query: optional; keeps only names that contain it (case ignored), e.g. "nxp".
+    Use it before create_part to check for a manufacturer under another name
+    ("NXP Semiconductors" for "NXP"), then pass its pk as existing_manufacturer.
+    """
+    return await read_tools.list_manufacturers(api, query)
 
 
 @mcp.tool()

@@ -59,6 +59,24 @@ async def list_suppliers(api: Api) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: (row["name"] or "").casefold())
 
 
+async def list_manufacturers(api: Api, query: str | None = None) -> list[dict[str, Any]]:
+    companies = await _get_list(api, "/api/company/", is_manufacturer="true")
+    needle = (query or "").strip().casefold()
+    rows = [
+        {
+            "pk": c["pk"],
+            "name": c.get("name"),
+            "website": c.get("website") or "",
+            "active": c.get("active"),
+            "is_supplier": c.get("is_supplier"),
+            "parts_manufactured": c.get("parts_manufactured"),
+        }
+        for c in companies
+        if needle in (c.get("name") or "").casefold()
+    ]
+    return sorted(rows, key=lambda row: (row["name"] or "").casefold())
+
+
 async def list_locations(api: Api) -> list[dict[str, Any]]:
     locations = await _get_list(api, "/api/stock/location/")
     rows = [

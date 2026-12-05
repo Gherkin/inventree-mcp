@@ -27,8 +27,10 @@ TEMPLATES = [
     {"pk": 12, "name": "Tolerance", "units": ""},
 ]
 COMPANIES = [
-    {"pk": 3, "name": "LCSC Electronics", "is_manufacturer": False, "is_supplier": True},
-    {"pk": 4, "name": "YAGEO", "is_manufacturer": True, "is_supplier": False},
+    {"pk": 3, "name": "LCSC Electronics", "is_manufacturer": False, "is_supplier": True, "parts_manufactured": 0},
+    {"pk": 4, "name": "YAGEO", "is_manufacturer": True, "is_supplier": False, "parts_manufactured": 12},
+    {"pk": 5, "name": "NXP Semiconductors", "is_manufacturer": True, "is_supplier": False, "parts_manufactured": 3},
+    {"pk": 6, "name": "NXP USA Inc.", "is_manufacturer": True, "is_supplier": False, "parts_manufactured": 1},
 ]
 WRITES = {"POST", "PATCH", "PUT", "DELETE"}
 
@@ -79,6 +81,11 @@ class FakeInvenTree:
         if method == "GET" and path == "/api/company/":
             hits = [c for c in self.companies.values() if search.casefold() in c["name"].casefold()]
             return httpx.Response(200, json=hits)
+        if method == "GET" and path.startswith("/api/company/") and path.split("/")[3].isdigit():
+            pk = int(path.split("/")[3])
+            if pk not in self.companies:
+                return httpx.Response(404, json={"detail": "No Company matches the given query."})
+            return httpx.Response(200, json=self.companies[pk])
         if method == "GET" and path == "/api/company/part/":
             hits = [r for r in self.supplier_parts if search.casefold() in r["SKU"].casefold()]
             return httpx.Response(200, json=hits)
@@ -171,7 +178,9 @@ async def test_dry_run_is_the_default_and_writes_nothing(fake):
     # Not in COMPANIES: it will be created.
     assert plan["manufacturer"] == {
         "name": "UNI-ROYAL(Uniroyal Elec)", "pk": None, "create_company": True, "MPN": "1206W4F1002T5E",
+        "similar_companies": [],
     }
+    assert plan["warnings"] == []
     assert plan["supplier"]["pk"] == 3
 
 
@@ -180,6 +189,91 @@ async def test_dry_run_finds_existing_manufacturer_ignoring_case(fake):
     plan = (await server.create_part(**args(manufacturer="yageo")))["plan"]
     assert plan["manufacturer"]["pk"] == 4
     assert plan["manufacturer"]["create_company"] is False
+    assert "similar_companies" not in plan["manufacturer"]
+
+
+# near-matches and existing_manufacturer
+
+
+async def test_dry_run_warns_about_similar_company_names(fake):
+    inv = fake()
+    plan = (await server.create_part(**args(manufacturer="nxp")))["plan"]
+    m = plan["manufacturer"]
+    assert m["create_company"] is True
+    assert [c["pk"] for c in m["similar_companies"]] == [5, 6]
+    assert m["similar_companies"][0] == {
+        "pk": 5, "name": "NXP Semiconductors", "is_manufacturer": True, "is_supplier": False,
+        "parts_manufactured": 3,
+    }
+    [warning] = plan["warnings"]
+    assert "'NXP Semiconductors' (pk 5)" in warning and "'NXP USA Inc.' (pk 6)" in warning
+    assert "existing_manufacturer=<pk>" in warning
+    assert inv.writes() == []
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "similar"),
+    [
+        ("NXP", "NXP Semiconductors", True),
+        ("NXP", "NXP USA Inc.", True),
+        ("nxp semiconductors", "NXP Semiconductors N.V.", True),
+        ("STMicro", "STMicroelectronics", True),
+        ("Uni-Royal", "UNIROYAL", True),
+        ("Semiconductors", "NXP Semiconductors", True),
+        ("NXP", "LCSC Electronics", False),
+        ("TI", "Texas Instruments", False),
+        ("ON", "Diodes Inc.", False),
+        ("", "NXP", False),
+    ],
+)
+def test_names_similar(a, b, similar):
+    assert server.write_tools._names_similar(a, b) is similar
+    assert server.write_tools._names_similar(b, a) is similar
+
+
+async def test_existing_manufacturer_by_pk(fake):
+    inv = fake()
+    result = await server.create_part(**args(manufacturer=None, existing_manufacturer=5))
+    assert result["plan"]["manufacturer"] == {
+        "name": "NXP Semiconductors", "pk": 5, "create_company": False, "MPN": "1206W4F1002T5E",
+    }
+    assert result["plan"]["warnings"] == []
+
+    result = await server.create_part(**args(manufacturer=None, existing_manufacturer=5), dry_run=False)
+    assert result["manufacturer_company_created"] is False
+    assert ("POST", "/api/company/") not in inv.writes()
+    assert inv.body("POST", "/api/company/part/manufacturer/")["manufacturer"] == 5
+
+
+async def test_existing_manufacturer_checks_the_mpn(fake):
+    fake(manufacturer_parts=[{"pk": 2, "part": 66, "manufacturer": 5, "MPN": "1206W4F1002T5E"}])
+    with pytest.raises(ToolError, match="NXP Semiconductors MPN 1206W4F1002T5E is already on part 66"):
+        await server.create_part(**args(manufacturer=None, existing_manufacturer=5))
+
+
+async def test_existing_manufacturer_must_be_a_manufacturer(fake):
+    fake()
+    with pytest.raises(ToolError, match="'LCSC Electronics' \\(pk 3\\) is not marked as a manufacturer"):
+        await server.create_part(**args(manufacturer=None, existing_manufacturer=3))
+
+
+async def test_existing_manufacturer_unknown_pk(fake):
+    inv = fake()
+    with pytest.raises(ToolError, match="no company with pk 999 .*use list_manufacturers"):
+        await server.create_part(**args(manufacturer=None, existing_manufacturer=999), dry_run=False)
+    assert inv.writes() == []
+
+
+async def test_manufacturer_and_existing_manufacturer_together_is_an_error(fake):
+    fake()
+    with pytest.raises(ToolError, match="not both"):
+        await server.create_part(**args(manufacturer="NXP", existing_manufacturer=5))
+
+
+async def test_existing_manufacturer_without_mpn_is_an_error(fake):
+    fake()
+    with pytest.raises(ToolError, match="and mpn together"):
+        await server.create_part(**args(manufacturer=None, existing_manufacturer=5, mpn=None))
 
 
 async def test_dry_run_reports_every_problem_at_once(fake):
@@ -204,7 +298,7 @@ async def test_unknown_category_is_not_created(fake):
 
 async def test_manufacturer_without_mpn_is_an_error(fake):
     fake()
-    with pytest.raises(ToolError, match="manufacturer and mpn together"):
+    with pytest.raises(ToolError, match=r"manufacturer \(or existing_manufacturer\) and mpn together"):
         await server.create_part(**args(mpn=None))
 
 

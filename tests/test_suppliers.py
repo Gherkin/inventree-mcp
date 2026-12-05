@@ -31,8 +31,10 @@ class FakeCompanies:
             3: company(3, "LCSC Electronics", supplier=True, parts_supplied=40),
             1: company(1, "SAM Screws and more GmbH", supplier=True, currency="EUR",
                        website="https://www.screwsandmore.de"),
-            4: company(4, "YAGEO", manufacturer=True),
+            4: company(4, "YAGEO", manufacturer=True, parts_manufactured=12),
             9: company(9, "Old Shop", supplier=True),
+            5: company(5, "NXP Semiconductors", manufacturer=True, parts_manufactured=3),
+            6: company(6, "nxp usa inc.", manufacturer=True, supplier=True, parts_manufactured=1),
         }
         self.writes: list[tuple[str, int | None, dict]] = []
         self.ignore = set(ignore)  # fields the fake server silently drops
@@ -51,6 +53,8 @@ class FakeCompanies:
                 rows = [c for c in rows if search in c["name"].casefold()]
                 if request.url.params.get("is_supplier") == "true":
                     rows = [c for c in rows if c["is_supplier"]]
+                if request.url.params.get("is_manufacturer") == "true":
+                    rows = [c for c in rows if c["is_manufacturer"]]
                 return httpx.Response(200, json=rows)
             if method == "POST":
                 body = json.loads(request.content)
@@ -82,16 +86,36 @@ def fake(install_client):
 
 async def test_tools_are_listed():
     names = {tool.name for tool in await server.mcp.list_tools()}
-    assert {"list_suppliers", "create_supplier", "update_supplier"} <= names
+    assert {"list_suppliers", "list_manufacturers", "create_supplier", "update_supplier"} <= names
 
 
 async def test_list_suppliers_only_suppliers_sorted(fake):
     rows = await server.list_suppliers()
-    assert [r["name"] for r in rows] == ["LCSC Electronics", "Old Shop", "SAM Screws and more GmbH"]
+    assert [r["name"] for r in rows] == [
+        "LCSC Electronics", "nxp usa inc.", "Old Shop", "SAM Screws and more GmbH",
+    ]
     assert rows[0] == {
         "pk": 3, "name": "LCSC Electronics", "website": "", "currency": "USD",
         "active": True, "is_manufacturer": False, "parts_supplied": 40,
     }
+
+
+# list_manufacturers
+
+
+async def test_list_manufacturers_only_manufacturers_sorted(fake):
+    rows = await server.list_manufacturers()
+    assert [r["name"] for r in rows] == ["NXP Semiconductors", "nxp usa inc.", "YAGEO"]
+    assert rows[0] == {
+        "pk": 5, "name": "NXP Semiconductors", "website": "", "active": True,
+        "is_supplier": False, "parts_manufactured": 3,
+    }
+
+
+async def test_list_manufacturers_query_ignores_case(fake):
+    rows = await server.list_manufacturers(query=" NXP ")
+    assert [r["pk"] for r in rows] == [5, 6]
+    assert await server.list_manufacturers(query="mouser") == []
 
 
 # create_supplier

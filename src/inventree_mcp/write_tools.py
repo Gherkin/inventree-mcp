@@ -14,6 +14,7 @@ add_stock puts a quantity of a part into a stock location.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 import anyio
@@ -35,6 +36,44 @@ async def _find_company(api: Api, name: str) -> list[dict[str, Any]]:
     return [
         c for c in await _get_list(api, "/api/company/", search=name)
         if _clean(c.get("name")).casefold() == key
+    ]
+
+
+def _name_words(name: str) -> list[str]:
+    return re.findall(r"[^\W_]+", name.casefold())
+
+
+def _names_similar(a: str, b: str) -> bool:
+    """Whether two company names may be the same company.
+
+    Case and punctuation are ignored. They match when the words of the shorter name
+    appear in a row in the longer one ("NXP" and "NXP USA Inc."), or when one name,
+    with spaces and punctuation removed, starts the other ("STMicro" and
+    "STMicroelectronics"; "Uni-Royal" and "UNIROYAL").
+    """
+    wa, wb = _name_words(a), _name_words(b)
+    if not wa or not wb:
+        return False
+    short, long_ = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    if any(long_[i:i + len(short)] == short for i in range(len(long_) - len(short) + 1)):
+        return True
+    ca, cb = "".join(wa), "".join(wb)
+    short_c, long_c = (ca, cb) if len(ca) <= len(cb) else (cb, ca)
+    return len(short_c) >= 2 and long_c.startswith(short_c)
+
+
+async def _similar_companies(api: Api, name: str) -> list[dict[str, Any]]:
+    """Every company whose name may be the same company as `name` (see _names_similar)."""
+    return [
+        {
+            "pk": c["pk"],
+            "name": c.get("name"),
+            "is_manufacturer": bool(c.get("is_manufacturer")),
+            "is_supplier": bool(c.get("is_supplier")),
+            "parts_manufactured": c.get("parts_manufactured"),
+        }
+        for c in await _get_list(api, "/api/company/")
+        if _names_similar(name, _clean(c.get("name")))
     ]
 
 
@@ -69,6 +108,7 @@ async def _plan(
     keywords: str,
     parameters: dict[str, str],
     manufacturer: str,
+    existing_manufacturer: int | None,
     mpn: str,
     supplier: str,
     sku: str,
@@ -81,8 +121,10 @@ async def _plan(
         problems.append("name is empty")
     if not ipn:
         problems.append("ipn is empty; use next_ipn")
-    if bool(manufacturer) != bool(mpn):
-        problems.append("give manufacturer and mpn together, or neither")
+    if manufacturer and existing_manufacturer is not None:
+        problems.append("give manufacturer (a name) or existing_manufacturer (a pk), not both")
+    if (bool(manufacturer) or existing_manufacturer is not None) != bool(mpn):
+        problems.append("give manufacturer (or existing_manufacturer) and mpn together, or neither")
     if bool(supplier) != bool(sku):
         problems.append("give supplier and sku together, or neither")
     if link and not supplier:
@@ -125,8 +167,16 @@ async def _plan(
         )
 
     planned_manufacturer = None
-    if manufacturer and mpn:
+    warnings: list[str] = []
+    found: list[dict[str, Any]] | None = None
+    if existing_manufacturer is not None and mpn:
+        try:
+            found = [await api("GET", f"/api/company/{existing_manufacturer}/")]
+        except ToolError as exc:
+            problems.append(f"no company with pk {existing_manufacturer} ({exc}); use list_manufacturers")
+    elif manufacturer and mpn:
         found = await _find_company(api, manufacturer)
+    if found is not None:
         if len(found) > 1:
             problems.append(f"{len(found)} companies are named {manufacturer!r}; resolve that in InvenTree first")
         elif found and not found[0].get("is_manufacturer"):
@@ -142,6 +192,16 @@ async def _plan(
                 "create_company": not found,
                 "MPN": mpn,
             }
+            if not found:
+                similar = await _similar_companies(api, manufacturer)
+                planned_manufacturer["similar_companies"] = similar
+                if similar:
+                    names = ", ".join(f"{c['name']!r} (pk {c['pk']})" for c in similar)
+                    warnings.append(
+                        f"a new manufacturer company {manufacturer!r} will be created, but these companies "
+                        f"have similar names: {names}. If one of them is the same company, pass "
+                        f"existing_manufacturer=<pk> instead of manufacturer."
+                    )
 
     planned_supplier = None
     if supplier and sku:
@@ -173,6 +233,7 @@ async def _plan(
         "parameters": planned_params,
         "manufacturer": planned_manufacturer,
         "supplier": planned_supplier,
+        "warnings": warnings,
     }
 
 
@@ -241,6 +302,7 @@ async def create_part(
     keywords: str = "",
     parameters: dict[str, str] | None = None,
     manufacturer: str | None = None,
+    existing_manufacturer: int | None = None,
     mpn: str | None = None,
     supplier: str | None = None,
     sku: str | None = None,
@@ -256,6 +318,7 @@ async def create_part(
         keywords=_clean(keywords),
         parameters=parameters or {},
         manufacturer=_clean(manufacturer),
+        existing_manufacturer=existing_manufacturer,
         mpn=_clean(mpn),
         supplier=_clean(supplier),
         sku=_clean(sku),
