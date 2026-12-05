@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import httpx
 
-from . import datasheet, ipn, labels, read_tools, write_tools
+from . import datasheet, ipn, labels, part_image, read_tools, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -361,6 +361,39 @@ async def attach_datasheet(part: int, source: str, replace: bool = False) -> dic
     client = get_client()
     return await datasheet.attach_datasheet(
         api, get_downloader(), client.base_url, part=part, source=source, replace=replace
+    )
+
+
+@mcp.tool()
+async def set_part_image(
+    part: int,
+    source: str | None = None,
+    existing: str | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Set or replace the image of a part.
+
+    dry_run defaults to TRUE: it reads the part, fetches and checks the new image and
+    returns the current image and the new one without writing. Show this to the user,
+    then call again with dry_run=false.
+    - part: part pk (from find_part or create_part).
+    - Give exactly one of:
+      - source: an http(s) URL to an image, or an absolute local file path to one.
+        It must be PNG, JPEG, GIF or WebP and at most 20 MB.
+      - existing: an image already on the instance, e.g. "/media/part_images/68_thumbnail.jpeg"
+        (the path or just its file name), so several parts share one image.
+    An existing image is replaced; the old file stays on the server.
+    Returns the part, its web URL, current_image, new_image and, after a write, the
+    stored image and thumbnail paths.
+    """
+    return await part_image.set_part_image(
+        api,
+        get_downloader(),
+        get_client().base_url,
+        part=part,
+        source=source,
+        existing=existing,
+        dry_run=dry_run,
     )
 
 
