@@ -4,6 +4,7 @@
 # names it: add it here rather than letting a prefix be invented.
 
 [prefixes]
+"3D-Printer Filament" = "FIL"
 "Capacitors" = "CAP"
 "Circuit Protections" = "PRO"
 "Connectors" = "CON"
