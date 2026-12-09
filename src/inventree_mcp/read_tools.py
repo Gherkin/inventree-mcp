@@ -259,6 +259,7 @@ async def list_parts(
             {
                 "pk": p["pk"],
                 "IPN": p.get("IPN") or "",
+                "revision": p.get("revision") or "",
                 "name": p.get("name"),
                 "description": p.get("description") or "",
                 "category": categories.get(p.get("category")),
@@ -317,6 +318,7 @@ async def find_part(api: Api, query: str) -> list[dict[str, Any]]:
             {
                 "pk": part_pk,
                 "IPN": part.get("IPN"),
+                "revision": part.get("revision") or "",
                 "name": part.get("name"),
                 "matched_on": matched[part_pk],
                 "stock": [

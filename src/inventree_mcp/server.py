@@ -178,6 +178,8 @@ async def create_part(
     link: str | None = None,
     dry_run: bool = True,
     existing_manufacturer: int | None = None,
+    revision: str | None = None,
+    revision_of: int | None = None,
 ) -> dict[str, Any]:
     """Create a component: the part, its parameters, a manufacturer part and a supplier part.
 
@@ -199,6 +201,13 @@ async def create_part(
     - supplier + sku (+ link): the supplier company must exist, e.g. "LCSC Electronics"
       (list_suppliers; create a missing one with create_supplier).
       The SKU must not already be on a part under that supplier.
+    - revision: optional revision letter: "A" for the first version of a PCB, stencil or
+      PCBA, then "B", ... Not a date, git tag or commit hash; put those in the description.
+    - revision_of: pk of the original part, to make this part a new revision of it (e.g.
+      PCB rev B of rev A). Needs a revision code not used in that family, and the original
+      must not itself be a revision. A revision may keep the IPN of its original: name,
+      IPN and revision together tell parts apart. A new stencil or PCBA for the new board
+      is a revision of the old stencil or PCBA in the same way.
     If a step fails after the part was created, the part (and a manufacturer company this
     call created) is deleted again, and the error says what was removed.
     Returns pk, IPN and the web URL of the new part.
@@ -221,6 +230,8 @@ async def create_part(
         supplier=supplier,
         sku=sku,
         link=link,
+        revision=revision,
+        revision_of=revision_of,
         dry_run=dry_run,
     )
 
@@ -233,9 +244,11 @@ async def update_part(
     keywords: str | None = None,
     ipn: str | None = None,
     parameters: dict[str, str | None] | None = None,
+    revision: str | None = None,
+    revision_of: int | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Change the name, description, keywords, IPN or parameters of an existing part.
+    """Change the name, description, keywords, IPN, revision or parameters of an existing part.
 
     dry_run defaults to TRUE: it returns the current values and the changes (from, to)
     without writing. Show the changes to the user, then call again with dry_run=false.
@@ -248,6 +261,10 @@ async def update_part(
       Parameters not named are kept. Every name must be an existing template (see
       category_parameters); templates are never created. InvenTree converts values of
       templates with units and rejects ones it cannot convert.
+    - revision: the revision code, e.g. "A"; an empty string clears it (not on a part that
+      is a revision of another).
+    - revision_of: pk of the original part, to mark this part as its revision; 0 makes
+      the part an original again. Same rules as in create_part.
     There is no transaction: if a write fails, the error lists what was already written.
     Labels print the description: after shortening it, check with preview_label.
     Returns pk, the web URL, the current values (after the write) and the changes.
@@ -261,6 +278,8 @@ async def update_part(
         keywords=keywords,
         ipn=ipn,
         parameters=parameters,
+        revision=revision,
+        revision_of=revision_of,
         dry_run=dry_run,
     )
 
@@ -283,7 +302,9 @@ async def import_bom(
     - bom_csv: the CSV text, or an absolute path to the file. JLCPCB format, columns
       Comment,Designator,Footprint,LCSC.
     - category: pk from list_categories. ipn: from next_ipn; must be unused.
-    - revision: optional, e.g. a git tag or a short commit hash.
+    - revision: the revision letter, "A" for the first version of a board, then "B", ...,
+      the same letter as its bare PCB and stencil. Not a date, git tag or commit hash;
+      put those in the description.
     - pcb_part: optional pk of the bare PCB part; added as a BOM line with quantity 1.
     Each line's part is found by its supplier SKU (the LCSC column), exactly and ignoring
     case. A line with no LCSC number, no part with that SKU, or more than one part with it

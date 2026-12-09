@@ -109,7 +109,8 @@ async def test_part_alone_reads_current_values(fake):
     result = await server.update_part(part=17)
     assert result["changes"] == {}
     assert result["current"] == {
-        "name": "XH 5P", "description": "", "keywords": "", "IPN": "CON-0017", "parameters": {"Pitch": "2.5mm"},
+        "name": "XH 5P", "description": "", "keywords": "", "IPN": "CON-0017", "revision": "", "revision_of": None,
+        "parameters": {"Pitch": "2.5mm"},
     }
     assert "Nothing to change" in result["note"]
 

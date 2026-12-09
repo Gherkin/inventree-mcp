@@ -99,6 +99,48 @@ async def _company_part_taken(
     ]
 
 
+async def _revision_family(
+    api: Api, *, revision_of: int, revision: str, own_pk: int | None, problems: list[str]
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Check that a part may be revision `revision` of part `revision_of`. Adds to `problems`.
+
+    Returns the original part and its family: the original and its revisions, without
+    the part itself (own_pk). InvenTree 1.7.5 checks the same rules on write
+    (Part.validate_revision, validate_unique); checking here puts them in the dry run.
+    The original must not itself be a revision, so a family is one level deep.
+    """
+    try:
+        target = await api("GET", f"/api/part/{revision_of}/")
+    except ToolError as exc:
+        problems.append(f"no part with pk {revision_of} for revision_of ({exc})")
+        return None, []
+    if own_pk is not None and revision_of == own_pk:
+        problems.append("a part cannot be a revision of itself")
+        return None, []
+    if target.get("revision_of"):
+        problems.append(
+            f"part {revision_of} ({target.get('IPN')}) is itself a revision of part {target['revision_of']}; "
+            f"give revision_of={target['revision_of']}, the original"
+        )
+        return None, []
+    if target.get("is_template"):
+        problems.append(f"part {revision_of} ({target.get('IPN')}) is a template part; it cannot have revisions")
+    if not revision:
+        problems.append("a revision needs a revision code, e.g. revision='B'")
+    siblings = await _get_list(api, "/api/part/", revision_of=revision_of)
+    family = [p for p in [target, *siblings] if p.get("pk") != own_pk]
+    key = revision.casefold()
+    for p in family:
+        if revision and _clean(p.get("revision")).casefold() == key:
+            problems.append(f"revision {revision!r} is already part {p['pk']} ({p.get('IPN')} {p.get('name')})")
+    return target, family
+
+
+def _part_ref(part: dict[str, Any]) -> dict[str, Any]:
+    return {"pk": part["pk"], "IPN": part.get("IPN") or "", "name": part.get("name") or "",
+            "revision": part.get("revision") or ""}
+
+
 async def _templates(api: Api) -> dict[str, dict[str, Any]]:
     """Parameter templates by name, case and outer whitespace ignored."""
     templates: dict[str, dict[str, Any]] = {}
@@ -122,9 +164,19 @@ async def _plan(
     supplier: str,
     sku: str,
     link: str,
+    revision: str = "",
+    revision_of: int | None = None,
 ) -> dict[str, Any]:
     """Check everything that can be checked without writing. Raise one ToolError listing every problem."""
     problems: list[str] = []
+
+    original: dict[str, Any] | None = None
+    family: list[dict[str, Any]] = []
+    if revision_of is not None:
+        original, family = await _revision_family(
+            api, revision_of=revision_of, revision=revision, own_pk=None, problems=problems
+        )
+    family_pks = {p["pk"] for p in family}
 
     if not name:
         problems.append("name is empty")
@@ -148,7 +200,11 @@ async def _plan(
 
     if ipn:
         key = ipn.casefold()
-        taken = [p for p in await _get_list(api, "/api/part/", search=ipn) if _clean(p.get("IPN")).casefold() == key]
+        # A revision may keep the IPN of its original (InvenTree: name + IPN + revision).
+        taken = [
+            p for p in await _get_list(api, "/api/part/", search=ipn)
+            if _clean(p.get("IPN")).casefold() == key and p["pk"] not in family_pks
+        ]
         for p in taken:
             problems.append(f"IPN {ipn} is already used by part {p['pk']} ({p.get('name')}); use next_ipn")
 
@@ -233,10 +289,13 @@ async def _plan(
             "name": name,
             "description": description,
             "IPN": ipn,
+            "revision": revision,
+            "revision_of": revision_of,
             "keywords": keywords,
             "component": True,
             "purchaseable": True,
         },
+        "revision_of": _part_ref(original) if original else None,
         "parameters": planned_params,
         "manufacturer": planned_manufacturer,
         "supplier": planned_supplier,
@@ -280,6 +339,8 @@ async def _clean_up_failed_part_post(api: Api, part_body: dict[str, Any], error:
             if _clean(p.get("IPN")).casefold() == key
             and p.get("name") == part_body["name"]
             and p.get("category") == part_body["category"]
+            # Revisions may share IPN and name; the revision code tells them apart.
+            and _clean(p.get("revision")) == part_body.get("revision", "")
         ]
     except ToolError as exc:
         return f"{error}. The part may still have been created, and checking failed ({exc}). {retry}"
@@ -314,6 +375,8 @@ async def create_part(
     supplier: str | None = None,
     sku: str | None = None,
     link: str | None = None,
+    revision: str | None = None,
+    revision_of: int | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
     plan = await _plan(
@@ -330,6 +393,8 @@ async def create_part(
         supplier=_clean(supplier),
         sku=_clean(sku),
         link=_clean(link),
+        revision=_clean(revision),
+        revision_of=revision_of,
     )
     if dry_run:
         return {
@@ -338,7 +403,10 @@ async def create_part(
             "note": "Nothing was written. Units of parameter values are checked by InvenTree only on write.",
         }
 
-    part_body = {k: v for k, v in plan["part"].items() if k != "category_path"}
+    part_body = {
+        k: v for k, v in plan["part"].items()
+        if k != "category_path" and not (k in ("revision", "revision_of") and not v)
+    }
     # Without this, InvenTree copies the category's templates (with default values)
     # onto the part, and our own parameter POSTs would clash with them.
     part_body["copy_category_parameters"] = False
@@ -407,6 +475,8 @@ async def create_part(
     return {
         "pk": part_pk,
         "IPN": ipn_value,
+        "revision": plan["part"]["revision"],
+        "revision_of": plan["part"]["revision_of"],
         "url": f"{base_url}/web/part/{part_pk}/",
         "parameters": len(plan["parameters"]),
         "manufacturer_part": manufacturer_part_pk,
@@ -416,7 +486,7 @@ async def create_part(
 
 
 # The part fields update_part may change, in the order they are shown.
-PART_FIELDS = ("name", "description", "keywords", "IPN")
+PART_FIELDS = ("name", "description", "keywords", "IPN", "revision")
 
 
 async def _part(api: Api, pk: int) -> dict[str, Any]:
@@ -426,8 +496,10 @@ async def _part(api: Api, pk: int) -> dict[str, Any]:
     return part
 
 
-def _part_fields(part: dict[str, Any]) -> dict[str, str]:
-    return {f: part.get(f) or "" for f in PART_FIELDS}
+def _part_fields(part: dict[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = {f: part.get(f) or "" for f in PART_FIELDS}
+    fields["revision_of"] = part.get("revision_of")
+    return fields
 
 
 async def _part_parameters(api: Api, pk: int) -> dict[int, dict[str, Any]]:
@@ -498,21 +570,44 @@ async def update_part(
     keywords: str | None = None,
     ipn: str | None = None,
     parameters: dict[str, str | None] | None = None,
+    revision: str | None = None,
+    revision_of: int | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
     current_part = await _part(api, part)
     current: dict[str, Any] = _part_fields(current_part)
     params = await _part_parameters(api, part)
     current["parameters"] = _parameter_values(params)
-    wanted = {"name": name, "description": description, "keywords": keywords, "IPN": ipn}
+    wanted = {"name": name, "description": description, "keywords": keywords, "IPN": ipn, "revision": revision}
     changes: dict[str, Any] = {
         f: {"from": current[f], "to": _clean(v)}
         for f, v in wanted.items()
         if v is not None and _clean(v) != current[f]
     }
+    # revision_of: a part pk, or 0 to make the part an original again.
+    if revision_of is not None:
+        new_of = revision_of or None
+        if new_of != current["revision_of"]:
+            changes["revision_of"] = {"from": current["revision_of"], "to": new_of}
     field_changes = {f: c["to"] for f, c in changes.items()}
 
     problems: list[str] = []
+    if "revision" in field_changes or "revision_of" in field_changes:
+        new_revision = field_changes.get("revision", current["revision"])
+        new_of = field_changes.get("revision_of", current["revision_of"])
+        if new_of is not None:
+            if "revision_of" in field_changes and current_part.get("revision_count"):
+                problems.append(
+                    f"part {part} has {current_part['revision_count']} revisions of its own; "
+                    "it cannot become a revision (a family is one level deep)"
+                )
+            await _revision_family(api, revision_of=new_of, revision=new_revision, own_pk=part, problems=problems)
+        elif new_revision and current_part.get("revision_count"):
+            # An original: its code must differ from its revisions' codes.
+            key = new_revision.casefold()
+            for p in await _get_list(api, "/api/part/", revision_of=part):
+                if _clean(p.get("revision")).casefold() == key:
+                    problems.append(f"revision {new_revision!r} is already part {p['pk']} ({p.get('IPN')} {p.get('name')})")
     param_ops = await _plan_parameters(api, params, parameters, problems) if parameters else []
     if param_ops:
         changes["parameters"] = {op["template"]: {"from": op["from"], "to": op["to"]} for op in param_ops}

@@ -171,6 +171,7 @@ async def test_find_part_by_sku(recorded):
         {
             "pk": 66,
             "IPN": "RES-0066",
+            "revision": "A",
             "name": "250mW Thick Film Resistors 200V ±100ppm/℃ ±1% -55℃~+155℃ 10kΩ 1206",
             "matched_on": ["SKU"],
             "stock": [{"pk": 60, "location": "SMD magazines", "quantity": 30.0}],

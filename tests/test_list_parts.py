@@ -85,7 +85,7 @@ async def test_by_category(serve):
     assert row["IPN"] == "RES-0066"
     assert row["category"] == "Resistors/Surface Mount"
     assert row["in_stock"] == 30.0
-    assert set(row) == {"pk", "IPN", "name", "description", "category", "in_stock", "active"}
+    assert set(row) == {"pk", "IPN", "revision", "name", "description", "category", "in_stock", "active"}
 
 
 async def test_by_category_without_subcategories(serve):
