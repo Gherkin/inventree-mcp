@@ -159,6 +159,117 @@ async def category_parameters(api: Api, category: int) -> dict[str, Any]:
     }
 
 
+MAX_LIST_LIMIT = 500
+
+
+def _flag(value: bool) -> str:
+    return "true" if value else "false"
+
+
+async def _company(api: Api, pk: int, role: str) -> dict[str, Any]:
+    """The company `pk`, which must have the flag is_<role>; role is manufacturer or supplier."""
+    companies = await _get_list(api, "/api/company/", **{f"is_{role}": "true"})
+    for c in companies:
+        if c["pk"] == pk:
+            return c
+    raise ToolError(f"no {role} company with pk {pk}; use list_{role}s")
+
+
+async def _parts_of_company(api: Api, path: str, **params: Any) -> set[int]:
+    rows = await _get_list(api, path, **params)
+    return {row["part"] for row in rows if isinstance(row.get("part"), int)}
+
+
+async def list_parts(
+    api: Api,
+    category: int | None = None,
+    cascade: bool = True,
+    manufacturer: int | None = None,
+    supplier: int | None = None,
+    search: str | None = None,
+    has_stock: bool | None = None,
+    assembly: bool | None = None,
+    active: bool | None = True,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    if not 1 <= limit <= MAX_LIST_LIMIT:
+        raise ToolError(f"limit must be 1 to {MAX_LIST_LIMIT}, got {limit}")
+    if offset < 0:
+        raise ToolError(f"offset must be 0 or more, got {offset}")
+
+    categories = {c["pk"]: c["pathstring"] for c in await _get_list(api, "/api/part/category/")}
+    filters: dict[str, Any] = {}
+    params: dict[str, Any] = {}
+    if category is not None:
+        if category not in categories:
+            raise ToolError(f"no part category with pk {category}; use list_categories")
+        params["category"] = category
+        params["cascade"] = _flag(cascade)
+        filters["category"] = categories[category]
+        filters["cascade"] = cascade
+    needle = (search or "").strip()
+    if needle:
+        params["search"] = needle
+        filters["search"] = needle
+    if has_stock is not None:
+        params["has_stock"] = _flag(has_stock)
+        filters["has_stock"] = has_stock
+    if assembly is not None:
+        params["assembly"] = _flag(assembly)
+        filters["assembly"] = assembly
+    if active is not None:
+        params["active"] = _flag(active)
+        filters["active"] = active
+
+    # /api/part/ has no manufacturer or supplier filter (1.7.5 schema): take the
+    # part pks from the manufacturer and supplier parts of the company instead.
+    keep: set[int] | None = None
+    if manufacturer is not None:
+        company = await _company(api, manufacturer, "manufacturer")
+        filters["manufacturer"] = company.get("name")
+        keep = await _parts_of_company(
+            api, "/api/company/part/manufacturer/", manufacturer=manufacturer
+        )
+    if supplier is not None:
+        company = await _company(api, supplier, "supplier")
+        filters["supplier"] = company.get("name")
+        supplied = await _parts_of_company(api, "/api/company/part/", supplier=supplier)
+        keep = supplied if keep is None else keep & supplied
+
+    parts = [] if keep == set() else await _get_list(api, "/api/part/", **params)
+    if keep is not None:
+        parts = [p for p in parts if p["pk"] in keep]
+
+    # Parts without an IPN go last.
+    parts.sort(
+        key=lambda p: (
+            not p.get("IPN"),
+            (p.get("IPN") or "").casefold(),
+            (p.get("name") or "").casefold(),
+        )
+    )
+    page = parts[offset : offset + limit]
+    return {
+        "filters": filters,
+        "total": len(parts),
+        "offset": offset,
+        "returned": len(page),
+        "parts": [
+            {
+                "pk": p["pk"],
+                "IPN": p.get("IPN") or "",
+                "name": p.get("name"),
+                "description": p.get("description") or "",
+                "category": categories.get(p.get("category")),
+                "in_stock": p.get("in_stock"),
+                "active": p.get("active"),
+            }
+            for p in page
+        ],
+    }
+
+
 async def find_part(api: Api, query: str) -> list[dict[str, Any]]:
     # Strip separators too: "RES-000066-00," pasted from a list must still match.
     needle = query.strip().strip(",;").strip()

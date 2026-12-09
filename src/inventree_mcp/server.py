@@ -105,6 +105,49 @@ async def find_part(query: str) -> list[dict[str, Any]]:
 
 
 @mcp.tool()
+async def list_parts(
+    category: int | None = None,
+    cascade: bool = True,
+    manufacturer: int | None = None,
+    supplier: int | None = None,
+    search: str | None = None,
+    has_stock: bool | None = None,
+    assembly: bool | None = None,
+    active: bool | None = True,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """List parts that match all the given filters. Read-only.
+
+    - category: pk from list_categories. cascade (default true) includes its subcategories.
+    - manufacturer: company pk from list_manufacturers; parts with a manufacturer part
+      from that company.
+    - supplier: company pk from list_suppliers; parts with a supplier part from that company.
+    - search: InvenTree's text search (IPN, name, description, keywords, MPN, ...). Fuzzy;
+      for an exact duplicate check use find_part.
+    - has_stock, assembly: true or false; left out, not filtered.
+    - active: default true, only active parts; false for inactive ones; null for both.
+    - limit (1 to 500, default 100) and offset page through the result, sorted by IPN.
+    Returns filters (as applied, with names), total (all matches), offset, returned and
+    parts: pk, IPN, name, description, category path, in_stock, active.
+    If total is more than offset + returned, there are more pages.
+    """
+    return await read_tools.list_parts(
+        api,
+        category=category,
+        cascade=cascade,
+        manufacturer=manufacturer,
+        supplier=supplier,
+        search=search,
+        has_stock=has_stock,
+        assembly=assembly,
+        active=active,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@mcp.tool()
 async def next_ipn(category: int) -> dict[str, Any]:
     """The next free IPN for a new part in this category, e.g. "RES-0082".
 
