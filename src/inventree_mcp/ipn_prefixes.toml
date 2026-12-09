@@ -5,6 +5,7 @@
 
 [prefixes]
 "3D-Printer Filament" = "FIL"
+"Assemblies" = "PCBA"
 "Capacitors" = "CAP"
 "Circuit Protections" = "PRO"
 "Connectors" = "CON"

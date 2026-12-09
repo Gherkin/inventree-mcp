@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import httpx
 
-from . import datasheet, ipn, labels, part_image, read_tools, write_tools
+from . import bom, datasheet, ipn, labels, part_image, read_tools, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -214,6 +214,50 @@ async def update_part(
         keywords=keywords,
         ipn=ipn,
         parameters=parameters,
+        dry_run=dry_run,
+    )
+
+
+@mcp.tool()
+async def import_bom(
+    bom_csv: str,
+    category: int,
+    name: str,
+    ipn: str,
+    description: str = "",
+    revision: str | None = None,
+    pcb_part: int | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Create an assembly part (e.g. a PCBA) with BOM lines from a JLCPCB BOM CSV.
+
+    dry_run defaults to TRUE: it checks everything without writing and returns the plan.
+    Show the plan to the user, then call again with dry_run=false.
+    - bom_csv: the CSV text, or an absolute path to the file. JLCPCB format, columns
+      Comment,Designator,Footprint,LCSC.
+    - category: pk from list_categories. ipn: from next_ipn; must be unused.
+    - revision: optional, e.g. a git tag or a short commit hash.
+    - pcb_part: optional pk of the bare PCB part; added as a BOM line with quantity 1.
+    Each line's part is found by its supplier SKU (the LCSC column), exactly and ignoring
+    case. A line with no LCSC number, no part with that SKU, or more than one part with it
+    (with the candidates) is listed in plan.unresolved; a write is refused while there are
+    any. Create the missing parts first with create_part. Component parts and categories
+    are never created. Quantity is the number of designators; the reference is the
+    Designator column as is.
+    If a step fails after the assembly part was created, its BOM lines and the part are
+    deleted again, and the error says what was removed.
+    Returns pk, IPN, the web URL and the number of BOM lines written.
+    """
+    return await bom.import_bom(
+        api,
+        get_client().base_url,
+        bom_csv=bom_csv,
+        category=category,
+        name=name,
+        ipn=ipn,
+        description=description,
+        revision=revision,
+        pcb_part=pcb_part,
         dry_run=dry_run,
     )
 

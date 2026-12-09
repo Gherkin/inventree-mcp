@@ -94,6 +94,8 @@ def test_format_ipn(number, expected):
 
 def test_prefix_table_matches_issue():
     assert ipn.load_prefixes() == {
+        "3D-Printer Filament": "FIL",
+        "Assemblies": "PCBA",
         "Capacitors": "CAP",
         "Circuit Protections": "PRO",
         "Connectors": "CON",
