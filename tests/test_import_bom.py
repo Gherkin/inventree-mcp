@@ -43,10 +43,10 @@ SUPPLIER_PARTS = [
 
 
 class FakeInvenTree:
-    def __init__(self, parts=PARTS, supplier_parts=SUPPLIER_PARTS, bad_sub_parts=(), undeletable_bom=False):
+    def __init__(self, parts=PARTS, supplier_parts=SUPPLIER_PARTS, bad_sub_parts=(), undeletable_bom=False, bom=()):
         self.parts = {p["pk"]: dict(p) for p in parts}
         self.supplier_parts = list(supplier_parts)
-        self.bom = {}
+        self.bom = {b["pk"]: dict(b) for b in bom}
         self.bad_sub_parts = set(bad_sub_parts)
         self.undeletable_bom = undeletable_bom
         self.log: list[tuple[str, str, dict | None]] = []
@@ -79,6 +79,11 @@ class FakeInvenTree:
             if pk not in self.parts:
                 return httpx.Response(404, json={"detail": "No Part matches the given query."})
             return httpx.Response(200, json=self.parts[pk])
+        if method == "GET" and path == "/api/bom/":
+            # Like 1.7.5: filters by part, ignores a sub_part filter.
+            part = request.url.params.get("part")
+            hits = [b for b in self.bom.values() if part is None or b["part"] == int(part)]
+            return httpx.Response(200, json=hits)
         if method == "GET" and path == "/api/company/part/":
             hits = [r for r in self.supplier_parts if search.casefold() in r["SKU"].casefold()]
             return httpx.Response(200, json=hits)

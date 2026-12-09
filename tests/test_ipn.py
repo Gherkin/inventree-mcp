@@ -105,6 +105,7 @@ def test_prefix_table_matches_issue():
         "Integrated Circuits": "ICS",
         "Mechanicals": "MEC",
         "Power Management": "PWR",
+        "Printed-Circuit Boards": "PCB",
         "RF": "RFC",
         "Resistors": "RES",
         "Transistors": "TRA",

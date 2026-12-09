@@ -263,6 +263,35 @@ async def import_bom(
 
 
 @mcp.tool()
+async def add_bom_item(
+    assembly: int,
+    sub_part: int,
+    quantity: float = 1,
+    reference: str = "",
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Add one line to the BOM of an existing assembly part, e.g. the bare PCB of a PCBA.
+
+    dry_run defaults to TRUE: it checks everything without writing and returns the plan.
+    Show the plan to the user, then call again with dry_run=false.
+    - assembly: pk of the assembly part (from find_part or import_bom); it must be an assembly.
+    - sub_part: pk of the part to add (from find_part or create_part). Parts are never created.
+    - quantity: per assembly, more than 0. reference: designators, e.g. "R1,R2"; may be empty.
+    A part already on the BOM is refused; the error names its BOM line.
+    Returns the new BOM line pk, the assembly's web URL and its number of BOM lines.
+    """
+    return await bom.add_bom_item(
+        api,
+        get_client().base_url,
+        assembly=assembly,
+        sub_part=sub_part,
+        quantity=quantity,
+        reference=reference,
+        dry_run=dry_run,
+    )
+
+
+@mcp.tool()
 async def list_suppliers() -> list[dict[str, Any]]:
     """Supplier companies: pk, name, website, currency, active, is_manufacturer, parts_supplied."""
     return await read_tools.list_suppliers(api)

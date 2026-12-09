@@ -1,4 +1,9 @@
-"""import_bom: an assembly part with BOM lines from a JLCPCB BOM CSV.
+"""BOM tools.
+
+add_bom_item adds one line to the BOM of an existing assembly part, e.g. the bare
+PCB of a PCBA.
+
+import_bom: an assembly part with BOM lines from a JLCPCB BOM CSV.
 
 The CSV has the columns Comment, Designator, Footprint, LCSC. Each line's part is
 found by its supplier SKU (the LCSC column), matched exactly and ignoring case, as
@@ -13,6 +18,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from pathlib import Path
 from typing import Any
 
@@ -305,4 +311,84 @@ async def import_bom(
         "IPN": ipn_value,
         "url": f"{base_url}/web/part/{part_pk}/",
         "bom_lines": len(bom_pks),
+    }
+
+
+async def _get_part(api: Api, pk: int, role: str, problems: list[str]) -> dict[str, Any] | None:
+    try:
+        part = await api("GET", f"/api/part/{pk}/")
+    except ToolError as exc:
+        problems.append(f"no part with pk {pk} for {role} ({exc})")
+        return None
+    if not isinstance(part, dict) or part.get("pk") != pk:
+        problems.append(f"unexpected response for part {pk}")
+        return None
+    return part
+
+
+def _bom_row(line: dict[str, Any]) -> dict[str, Any]:
+    return {"pk": line.get("pk"), "sub_part": line.get("sub_part"),
+            "quantity": line.get("quantity"), "reference": line.get("reference") or ""}
+
+
+async def add_bom_item(
+    api: Api,
+    base_url: str,
+    *,
+    assembly: int,
+    sub_part: int,
+    quantity: float = 1,
+    reference: str = "",
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    problems: list[str] = []
+    if not math.isfinite(quantity) or quantity <= 0:
+        problems.append(f"quantity must be more than 0, not {quantity}")
+    if sub_part == assembly:
+        problems.append("a part cannot be on its own BOM")
+
+    asm = await _get_part(api, assembly, "assembly", problems)
+    sub = await _get_part(api, sub_part, "sub_part", problems)
+    lines: list[dict[str, Any]] = []
+    if asm is not None:
+        if not asm.get("assembly"):
+            problems.append(f"part {assembly} ({asm.get('IPN') or asm.get('name')}) is not an assembly")
+        # 1.7.5 filters /api/bom/ by part, but ignores a sub_part filter: compare here.
+        lines = [line for line in await _get_list(api, "/api/bom/", part=assembly) if line.get("part") == assembly]
+        for line in lines:
+            if line.get("sub_part") == sub_part:
+                problems.append(
+                    f"part {sub_part} is already on the BOM of part {assembly}: BOM line {line.get('pk')}, "
+                    f"quantity {line.get('quantity')}, reference {line.get('reference') or ''!r}"
+                )
+    if problems:
+        raise ToolError("cannot add BOM line: " + "; ".join(problems))
+
+    plan = {
+        "assembly": _part_row(asm),
+        "sub_part": _part_row(sub),
+        "quantity": quantity,
+        "reference": _clean(reference),
+        "bom_lines_now": len(lines),
+    }
+    url = f"{base_url}/web/part/{assembly}/"
+    if dry_run:
+        return {"dry_run": True, "plan": plan, "url": url, "note": "Nothing was written."}
+
+    body = {"part": assembly, "sub_part": sub_part, "quantity": quantity, "reference": plan["reference"]}
+    created = await api("POST", "/api/bom/", json=body)
+    if not isinstance(created, dict) or "pk" not in created:
+        raise ToolError(
+            f"POST /api/bom/ went through, but the response has no pk: {created!r}. "
+            f"The line was probably added; check the BOM of part {assembly} before trying again."
+        )
+    return {
+        "dry_run": False,
+        "pk": created["pk"],
+        "assembly": plan["assembly"],
+        "sub_part": plan["sub_part"],
+        "quantity": created.get("quantity", quantity),
+        "reference": created.get("reference", plan["reference"]),
+        "url": url,
+        "bom_lines": len(lines) + 1,
     }
