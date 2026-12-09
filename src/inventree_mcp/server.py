@@ -157,6 +157,8 @@ async def create_part(
     If a step fails after the part was created, the part (and a manufacturer company this
     call created) is deleted again, and the error says what was removed.
     Returns pk, IPN and the web URL of the new part.
+    For a bare PCB (category Printed-Circuit Boards), set an image of the board WITHOUT
+    parts with set_part_image, e.g. a 3D render from its KiCad project.
     """
     client = get_client()
     return await write_tools.create_part(
@@ -247,6 +249,8 @@ async def import_bom(
     If a step fails after the assembly part was created, its BOM lines and the part are
     deleted again, and the error says what was removed.
     Returns pk, IPN, the web URL and the number of BOM lines written.
+    Afterwards, give the assembly an image with set_part_image: a picture of the board
+    WITH its parts, e.g. a 3D render from the board's KiCad project.
     """
     return await bom.import_bom(
         api,
@@ -279,6 +283,8 @@ async def add_bom_item(
     - quantity: per assembly, more than 0. reference: designators, e.g. "R1,R2"; may be empty.
     A part already on the BOM is refused; the error names its BOM line.
     Returns the new BOM line pk, the assembly's web URL and its number of BOM lines.
+    A bare PCB needs an image too (set_part_image): a picture of the board WITHOUT parts,
+    e.g. a 3D render from the board's KiCad project with the 3D models left out.
     """
     return await bom.add_bom_item(
         api,
