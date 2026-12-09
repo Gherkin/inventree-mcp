@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import httpx
 
-from . import bom, datasheet, ipn, labels, part_image, read_tools, write_tools
+from . import bom, datasheet, ipn, labels, part_image, read_tools, related, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -293,6 +293,35 @@ async def add_bom_item(
         sub_part=sub_part,
         quantity=quantity,
         reference=reference,
+        dry_run=dry_run,
+    )
+
+
+@mcp.tool()
+async def link_parts(
+    part_1: int,
+    part_2: int,
+    note: str = "",
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Link two parts as related parts, e.g. a solder paste stencil and the bare PCB it is for.
+
+    Use this for parts that belong together but are not on each other's BOM: a stencil
+    is a tool used again for every build, so it is never a BOM line. A link does not
+    change stock, builds or pricing. The order of the two parts does not matter.
+    dry_run defaults to TRUE: it checks everything without writing and returns the plan,
+    with the links each part has now. Show the plan to the user, then call again with dry_run=false.
+    - part_1, part_2: part pks (from find_part); two different parts.
+    - note: optional, at most 500 characters, e.g. "paste stencil, top".
+    Two parts that are already linked, in either order, are refused; the error names the link.
+    Returns the link pk and both parts with their web URLs. Removing a link is not supported here.
+    """
+    return await related.link_parts(
+        api,
+        get_client().base_url,
+        part_1=part_1,
+        part_2=part_2,
+        note=note,
         dry_run=dry_run,
     )
 
