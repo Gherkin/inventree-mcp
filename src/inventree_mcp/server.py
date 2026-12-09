@@ -109,11 +109,13 @@ async def next_ipn(category: int) -> dict[str, Any]:
     """The next free IPN for a new part in this category, e.g. "RES-0082".
 
     `category` is a category pk from list_categories. The prefix comes from the
-    category's top-level category; the number is the highest IPN number across
-    all parts + 1, zero-padded to 4 digits. The number is NOT reserved:
-    check with find_part that the IPN is still unused just before writing.
-    A top-level category with no prefix is an error naming the category: ask the
-    user which prefix to use. Never invent one.
+    most specific category on the path that has one, e.g. "Tools/Stencils" -> STN
+    before "Tools" -> TOL; prefix_category in the result names it. The number is
+    the highest IPN number across all parts + 1, zero-padded to 4 digits. The
+    number is NOT reserved: check with find_part that the IPN is still unused
+    just before writing.
+    A category with no prefix on its path is an error naming the category: ask
+    the user which prefix to use. Never invent one.
     """
     return await ipn.next_ipn(api, category)
 

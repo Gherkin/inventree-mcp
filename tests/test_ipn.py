@@ -17,20 +17,30 @@ CATEGORIES = json.loads(
 RESISTORS_SMD = 62  # Resistors/Surface Mount
 IC_INTERFACE = 38  # Integrated Circuits/Interface
 MECHANICS = 1  # top-level, not in the prefix table
+MECHANICS_M3 = 3  # Mechanics/DIN 912/M3: no prefix anywhere on the path
+
+# Synthetic: Tools is not in the recorded tree. Stencils has its own prefix,
+# Hand Tools only inherits Tools'.
+TOOLS, STENCILS, HAND_TOOLS = 900, 901, 902
+TOOLS_TREE = CATEGORIES + [
+    {"pk": TOOLS, "name": "Tools", "parent": None, "pathstring": "Tools"},
+    {"pk": STENCILS, "name": "Stencils", "parent": TOOLS, "pathstring": "Tools/Stencils"},
+    {"pk": HAND_TOOLS, "name": "Hand Tools", "parent": TOOLS, "pathstring": "Tools/Hand Tools"},
+]
 
 
 @pytest.fixture
 def parts_api(install_client):
-    """Serve the recorded category tree and the given parts as /api/part/."""
+    """Serve the category tree (the recorded one by default) and the given parts as /api/part/."""
 
-    def _install(ipns):
+    def _install(ipns, categories=CATEGORIES):
         seen = []
         parts = [{"pk": i + 1, "IPN": value} for i, value in enumerate(ipns)]
 
         def handler(request: httpx.Request):
             seen.append(request.url.path)
             if request.url.path == "/api/part/category/":
-                return httpx.Response(200, json=CATEGORIES)
+                return httpx.Response(200, json=categories)
             if request.url.path == "/api/part/" and not request.url.params:
                 return httpx.Response(200, json=parts)
             pytest.fail(f"unexpected request {request.method} {request.url}")
@@ -46,7 +56,12 @@ async def test_number_runs_across_mixed_prefixes(parts_api):
     # only the number counts.
     parts_api(["RES-0066", "CAP-0079", "CON-0081", "ICS-0012", None, ""])
     result = await server.next_ipn(RESISTORS_SMD)
-    assert result == {"IPN": "RES-0082", "top_level_category": "Resistors", "reserved": False}
+    assert result == {
+        "IPN": "RES-0082",
+        "top_level_category": "Resistors",
+        "prefix_category": "Resistors",
+        "reserved": False,
+    }
 
 
 async def test_prefix_from_top_level_category(parts_api):
@@ -54,6 +69,30 @@ async def test_prefix_from_top_level_category(parts_api):
     result = await server.next_ipn(IC_INTERFACE)
     assert result["IPN"] == "ICS-0067"
     assert result["top_level_category"] == "Integrated Circuits"
+    assert result["prefix_category"] == "Integrated Circuits"
+
+
+async def test_subcategory_prefix_wins_over_top_level(parts_api):
+    parts_api(["PCB-0131"], categories=TOOLS_TREE)
+    result = await server.next_ipn(STENCILS)
+    assert result == {
+        "IPN": "STN-0132",
+        "top_level_category": "Tools",
+        "prefix_category": "Tools/Stencils",
+        "reserved": False,
+    }
+
+
+async def test_subcategory_without_prefix_uses_parent(parts_api):
+    parts_api(["PCB-0131"], categories=TOOLS_TREE)
+    result = await server.next_ipn(HAND_TOOLS)
+    assert result["IPN"] == "TOL-0132"
+    assert result["prefix_category"] == "Tools"
+
+
+async def test_top_level_with_prefix_child_does_not_leak_up(parts_api):
+    parts_api(["PCB-0131"], categories=TOOLS_TREE)
+    assert (await server.next_ipn(TOOLS))["IPN"] == "TOL-0132"
 
 
 async def test_padding(parts_api):
@@ -77,6 +116,12 @@ async def test_unknown_top_level_category_names_it(parts_api):
     with pytest.raises(ToolError, match="no IPN prefix for top-level category 'Mechanics'"):
         await server.next_ipn(MECHANICS)
     assert "/api/part/" not in seen
+
+
+async def test_unknown_deep_category_names_top_level_and_path(parts_api):
+    parts_api(["RES-0010"])
+    with pytest.raises(ToolError, match="'Mechanics' or a category under it on the path 'Mechanics/DIN 912/M3'"):
+        await server.next_ipn(MECHANICS_M3)
 
 
 async def test_unknown_category_pk(parts_api):
@@ -108,6 +153,8 @@ def test_prefix_table_matches_issue():
         "Printed-Circuit Boards": "PCB",
         "RF": "RFC",
         "Resistors": "RES",
+        "Tools": "TOL",
+        "Tools/Stencils": "STN",
         "Transistors": "TRA",
     }
 

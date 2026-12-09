@@ -1,7 +1,9 @@
 """IPNs in the instance's format: PREFIX-NNNN.
 
-The number runs across all parts, not per category. The prefix comes from the
-part's top-level category, looked up in ipn_prefixes.toml.
+The number runs across all parts, not per category. The prefix is looked up in
+ipn_prefixes.toml, from the part's category up to its top-level category: the
+most specific category in the table wins. A key is a category's full path
+("Tools/Stencils"); for a top-level category that is just its name.
 """
 
 from __future__ import annotations
@@ -60,26 +62,30 @@ async def next_ipn(api: Api, category: int) -> dict[str, Any]:
     if category not in categories:
         raise ToolError(f"no part category with pk {category}; use list_categories")
 
-    top = category
-    seen: set[int] = set()
-    while (parent := categories[top].get("parent")) is not None and parent in categories:
-        if top in seen:
-            raise ToolError(f"category tree has a loop at pk {top}")
-        seen.add(top)
-        top = parent
-    top_name = categories[top]["name"]
+    # The category and its ancestors, most specific first.
+    chain = [category]
+    while (parent := categories[chain[-1]].get("parent")) is not None and parent in categories:
+        if parent in chain:
+            raise ToolError(f"category tree has a loop at pk {parent}")
+        chain.append(parent)
+    names = [categories[pk]["name"] for pk in chain]
+    top_name = names[-1]
+    # Full path of each category in the chain, e.g. "Tools/Stencils", then "Tools".
+    paths = ["/".join(reversed(names[i:])) for i in range(len(names))]
 
     prefixes = load_prefixes()
-    if top_name not in prefixes:
+    match = next((path for path in paths if path in prefixes), None)
+    if match is None:
         raise ToolError(
-            f"no IPN prefix for top-level category {top_name!r}; "
-            f"ask the user which prefix to use and add it to {PREFIX_FILE}"
+            f"no IPN prefix for top-level category {top_name!r} or a category under it "
+            f"on the path {paths[0]!r}; ask the user which prefix to use and add it to {PREFIX_FILE}"
         )
 
     parts = await _get_list(api, "/api/part/")
     number = highest_number([p.get("IPN") for p in parts]) + 1
     return {
-        "IPN": format_ipn(prefixes[top_name], number),
+        "IPN": format_ipn(prefixes[match], number),
         "top_level_category": top_name,
+        "prefix_category": match,
         "reserved": False,
     }

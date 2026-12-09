@@ -1,6 +1,9 @@
-# IPN prefix for each top-level part category, used by next_ipn.
-# The key is the top-level category name exactly as InvenTree shows it.
-# A top-level category missing here makes next_ipn fail with an error that
+# IPN prefix per part category, used by next_ipn.
+# The key is the category's full path exactly as InvenTree shows it: the name
+# for a top-level category ("Tools"), the path for a subcategory
+# ("Tools/Stencils"). next_ipn uses the most specific category in this table,
+# from the part's category up to its top-level category.
+# A category with no entry on its path makes next_ipn fail with an error that
 # names it: add it here rather than letting a prefix be invented.
 
 [prefixes]
@@ -18,4 +21,6 @@
 "Printed-Circuit Boards" = "PCB"
 "RF" = "RFC"
 "Resistors" = "RES"
+"Tools" = "TOL"
+"Tools/Stencils" = "STN"
 "Transistors" = "TRA"
