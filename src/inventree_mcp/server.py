@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import httpx
 
-from . import bom, datasheet, ipn, labels, part_image, read_tools, related, write_tools
+from . import attachments, bom, datasheet, ipn, labels, part_image, read_tools, related, write_tools
 from .client import InvenTreeClient, InvenTreeError
 from .config import ConfigError, load_config
 
@@ -540,6 +540,25 @@ async def attach_datasheet(part: int, source: str, replace: bool = False) -> dic
     client = get_client()
     return await datasheet.attach_datasheet(
         api, get_downloader(), client.base_url, part=part, source=source, replace=replace
+    )
+
+
+@mcp.tool()
+async def attach_file(part: int, path: str, comment: str, dry_run: bool = True) -> dict[str, Any]:
+    """Upload a local file of any type to a part as an attachment, e.g. a PCB's fab files.
+
+    dry_run defaults to TRUE: it checks the part and the file and returns the plan, with
+    the part's current attachments, without writing. Show it to the user, then call
+    again with dry_run=false.
+    - part: part pk (from find_part or create_part).
+    - path: absolute local file path, at most 100 MB.
+    - comment: what the file is, e.g. "fab files, JLCPCB order Y30". Required. Not
+      "datasheet": that comment is for attach_datasheet, whose file the label QR opens.
+    The same file name with the same comment on the part is refused.
+    Returns the attachment pk and the part's web URL.
+    """
+    return await attachments.attach_file(
+        api, get_client().base_url, part=part, path=path, comment=comment, dry_run=dry_run
     )
 
 
