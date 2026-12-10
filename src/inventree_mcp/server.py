@@ -246,9 +246,10 @@ async def update_part(
     parameters: dict[str, str | None] | None = None,
     revision: str | None = None,
     revision_of: int | None = None,
+    link: str | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Change the name, description, keywords, IPN, revision or parameters of an existing part.
+    """Change the name, description, keywords, IPN, revision, link or parameters of an existing part.
 
     dry_run defaults to TRUE: it returns the current values and the changes (from, to)
     without writing. Show the changes to the user, then call again with dry_run=false.
@@ -265,6 +266,9 @@ async def update_part(
       is a revision of another).
     - revision_of: pk of the original part, to mark this part as its revision; 0 makes
       the part an original again. Same rules as in create_part.
+    - link: the part's own external URL (not a supplier part's link), e.g. the board's
+      git repo at its revision tag: https://github.com/<owner>/<repo>/tree/rev-A.
+      Must start with http:// or https://; an empty string clears it.
     There is no transaction: if a write fails, the error lists what was already written.
     Labels print the description: after shortening it, check with preview_label.
     Returns pk, the web URL, the current values (after the write) and the changes.
@@ -280,6 +284,7 @@ async def update_part(
         parameters=parameters,
         revision=revision,
         revision_of=revision_of,
+        link=link,
         dry_run=dry_run,
     )
 

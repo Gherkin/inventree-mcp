@@ -4,8 +4,8 @@ create_part adds a new component. The API has no transaction across calls, so a
 failure after the part exists removes what this call created (the part, and a
 manufacturer company it made). Never creates categories or parameter templates.
 
-update_part changes the name, description, keywords, IPN or parameters of an
-existing part. It sets, adds and removes parameters, but never creates templates.
+update_part changes the name, description, keywords, IPN, revision, link or
+parameters of an existing part. It sets, adds and removes parameters, but never creates templates.
 
 create_supplier adds a supplier company; update_supplier changes one.
 
@@ -486,7 +486,7 @@ async def create_part(
 
 
 # The part fields update_part may change, in the order they are shown.
-PART_FIELDS = ("name", "description", "keywords", "IPN", "revision")
+PART_FIELDS = ("name", "description", "keywords", "IPN", "revision", "link")
 
 
 async def _part(api: Api, pk: int) -> dict[str, Any]:
@@ -572,13 +572,17 @@ async def update_part(
     parameters: dict[str, str | None] | None = None,
     revision: str | None = None,
     revision_of: int | None = None,
+    link: str | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
     current_part = await _part(api, part)
     current: dict[str, Any] = _part_fields(current_part)
     params = await _part_parameters(api, part)
     current["parameters"] = _parameter_values(params)
-    wanted = {"name": name, "description": description, "keywords": keywords, "IPN": ipn, "revision": revision}
+    wanted = {
+        "name": name, "description": description, "keywords": keywords, "IPN": ipn, "revision": revision,
+        "link": link,
+    }
     changes: dict[str, Any] = {
         f: {"from": current[f], "to": _clean(v)}
         for f, v in wanted.items()
@@ -614,6 +618,9 @@ async def update_part(
 
     if "name" in field_changes and not field_changes["name"]:
         problems.append("name cannot be empty")
+    new_link = field_changes.get("link")
+    if new_link and not new_link.startswith(("http://", "https://")):
+        problems.append(f"link {new_link!r} must start with http:// or https://")
     if "IPN" in field_changes:
         new_ipn = field_changes["IPN"]
         if not new_ipn:

@@ -109,8 +109,8 @@ async def test_part_alone_reads_current_values(fake):
     result = await server.update_part(part=17)
     assert result["changes"] == {}
     assert result["current"] == {
-        "name": "XH 5P", "description": "", "keywords": "", "IPN": "CON-0017", "revision": "", "revision_of": None,
-        "parameters": {"Pitch": "2.5mm"},
+        "name": "XH 5P", "description": "", "keywords": "", "IPN": "CON-0017", "revision": "", "link": "",
+        "revision_of": None, "parameters": {"Pitch": "2.5mm"},
     }
     assert "Nothing to change" in result["note"]
 
@@ -132,12 +132,25 @@ async def test_new_ipn(fake):
     assert fake.patches == [(16, {"IPN": "CON-0099"})]
 
 
+async def test_link_is_set_and_cleared(fake):
+    url = "https://github.com/Gherkin/breadboard-byte-leds/tree/rev-A"
+    result = await server.update_part(part=16, link=f" {url} ")
+    assert result["changes"] == {"link": {"from": "", "to": url}}
+    assert fake.patches == []
+    result = await server.update_part(part=16, link=url, dry_run=False)
+    assert fake.patches == [(16, {"link": url})]
+    assert result["current"]["link"] == url
+    await server.update_part(part=16, link="", dry_run=False)
+    assert fake.patches[-1] == (16, {"link": ""})
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
         ({"ipn": "con-0017"}, "already used by part 17"),
         ({"ipn": " "}, "IPN cannot be empty"),
         ({"name": ""}, "name cannot be empty"),
+        ({"link": "github.com/Gherkin/Coaster"}, "must start with http"),
     ],
 )
 async def test_bad_values_are_refused_even_in_dry_run(fake, kwargs, message):
